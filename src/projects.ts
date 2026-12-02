@@ -91,7 +91,7 @@ projects.post('/', async (c) => {
       true,
     ),
   ])
-  return c.json({ kind: 'project', ...project.results[0], role: 'owner' }, 201)
+  return c.json({ kind: 'project', ...project.results[0], role: 'owner', divisionId }, 201)
 })
 
 /** An owner or person-in-charge adds someone directly; there is no invitation step (decision 0010). */

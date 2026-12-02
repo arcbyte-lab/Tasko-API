@@ -13,7 +13,7 @@ it('a division admin creates a project, owns it, and sees it as a tab (0010)', a
   const res = await create(ana, { divisionId: 1, name: '  Launch  ', description: 'go', dueDate: '2026-12-31T00:00:00+07:00' })
   expect(res.status).toBe(201)
   const tab = (await res.json()) as any
-  expect(tab).toEqual({ kind: 'project', id: expect.any(Number), name: 'Launch', role: 'owner' })
+  expect(tab).toEqual({ kind: 'project', id: expect.any(Number), name: 'Launch', role: 'owner', divisionId: 1 })
 
   const row = await env.DB.prepare('select status, creator_id, division_id, due_date, description from projects where id = ?').bind(tab.id).first()
   expect(row).toEqual({ status: 'planning', creator_id: 2, division_id: 1, due_date: '2026-12-31', description: 'go' })
