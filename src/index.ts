@@ -7,12 +7,15 @@ import { projects } from './projects'
 import { repeating } from './repeating'
 import { logs } from './logs'
 import { discussions } from './discussions'
+import { media, mediaFiles } from './media'
 
 const app = new Hono<AppEnv>()
 
 // Public: a health check for uptime probes, and login.
 app.get('/', (c) => c.json({ ok: true }))
 app.route('/auth', auth)
+// A signed link is its own permission (A5), so files are served before login.
+app.route('/', mediaFiles)
 app.use('*', requireUser)
 
 app.get('/me', (c) => c.json(c.get('user')))
@@ -36,5 +39,6 @@ app.route('/projects', projects)
 app.route('/', repeating)
 app.route('/', logs)
 app.route('/', discussions)
+app.route('/', media)
 
 export default app

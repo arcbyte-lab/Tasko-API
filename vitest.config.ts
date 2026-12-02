@@ -10,7 +10,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: './wrangler.jsonc' },
         miniflare: {
-          bindings: { TEST_MIGRATIONS: await readD1Migrations('migrations'), TEST_SEED: seed.queries, TEST_CASES: cases.queries },
+          bindings: { MEDIA_URL_KEY: 'test-media-key', TEST_MIGRATIONS: await readD1Migrations('migrations'), TEST_SEED: seed.queries, TEST_CASES: cases.queries },
         },
       }),
     ],
