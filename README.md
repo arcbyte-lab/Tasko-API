@@ -2,8 +2,16 @@
 bun install
 bun run db:migrate   # schema into the local D1
 bun run db:seed      # FakeTasksApi's world, then seed/cases.sql: every role, visibility and status case
+echo 'MEDIA_URL_KEY=dev-media-key' > .dev.vars   # signs media links locally
 bun run dev
 bun run test         # vitest in workerd, fresh seeded DB per test
+```
+
+Once per Cloudflare account, before the first deploy with media (A5):
+
+```txt
+npx wrangler r2 bucket create tasko-media
+npx wrangler secret put MEDIA_URL_KEY   # any long random string
 ```
 
 ```txt

@@ -8,6 +8,7 @@
 
 DELETE FROM notifications;
 DELETE FROM task_deadline_requests;
+DELETE FROM attachments;
 DELETE FROM proofs;
 DELETE FROM comments;
 DELETE FROM task_reviews;
@@ -113,3 +114,11 @@ INSERT INTO comments (task_id, user_id, comment, created_at, updated_at) VALUES
 INSERT INTO proofs (task_id, user_id, file, created_at, updated_at) VALUES
   (7,  3, 'https://github.com/arcbyte-lab/tasko-api/pull/42',           datetime('now', '-1 hours'), datetime('now', '-1 hours')),
   (12, 1, 'https://drive.google.com/file/d/qa-checkout-flow-report/view', datetime('now', '-3 hours'), datetime('now', '-3 hours'));
+
+-- Media (A5): files in R2, rows here. Locally the R2 objects don't exist, so a
+-- signed link to one is a 404 until someone uploads it.
+INSERT INTO attachments (task_id, user_id, file, original_name, size, mime, width, height, created_at, updated_at) VALUES
+  (5,  3, 'tasks/5/login-before.png',  'login-before.png',  248311, 'image/png',       1280, 720,  datetime('now', '-2 hours'),   datetime('now', '-2 hours')),
+  (5,  1, 'tasks/5/login-after.png',   'login-after.png',   231904, 'image/png',       1280, 720,  datetime('now', '-90 minutes'), datetime('now', '-90 minutes')),
+  (5,  1, 'tasks/5/redirect-notes.pdf', 'redirect-notes.pdf', 58210, 'application/pdf', NULL, NULL, datetime('now', '-30 minutes'), datetime('now', '-30 minutes')),
+  (23, 2, 'tasks/23/ssl-invoice.pdf',  'ssl-invoice.pdf',   91022, 'application/pdf', NULL, NULL, datetime('now', '-1 days'),     datetime('now', '-1 days'));
