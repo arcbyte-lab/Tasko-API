@@ -82,18 +82,21 @@ tabs.get('/', async (c) => {
   const me = c.get('user').id
   const { results } = await c.env.DB.prepare(
     `select 'division' kind, d.id, d.name,
-       (select m.role_type from division_members m where m.division_id = d.id and m.user_id = ?1) role
+       (select m.role_type from division_members m where m.division_id = d.id and m.user_id = ?1) role,
+       null divisionId
      from divisions d where ${VISIBLE_DIVISION}
      union all
      select 'project', p.id, p.name,
-       (select m.role from project_members m where m.project_id = p.id and m.user_id = ?1)
+       (select m.role from project_members m where m.project_id = p.id and m.user_id = ?1),
+       p.division_id
      from projects p where ${VISIBLE_PROJECT}
      order by kind, id`,
   )
     .bind(me)
     .all()
   // `role` is the viewer's, so the app knows which buttons to show; the server still checks every change.
-  return c.json([{ kind: 'private', id: 0, name: 'private', role: null }, ...results])
+  // A project's `divisionId` tells it whose leads may duplicate it (0029); null on the others.
+  return c.json([{ kind: 'private', id: 0, name: 'private', role: null, divisionId: null }, ...results])
 })
 
 tabs.get('/:kind{private|division|project}/:id{[0-9]+}/tasks', async (c) => {

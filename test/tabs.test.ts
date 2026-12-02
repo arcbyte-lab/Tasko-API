@@ -11,10 +11,10 @@ const json = async (path: string, token = mira) => (await api(token, path)).json
 
 it('lists private, then divisions, then projects, each with the viewer’s role', async () => {
   expect(await json('/tabs')).toEqual([
-    { kind: 'private', id: 0, name: 'private', role: null },
-    { kind: 'division', id: 1, name: 'tech', role: 'member' },
-    { kind: 'project', id: 1, name: 'tasko-app', role: 'member' },
-    { kind: 'project', id: 2, name: 'tasko-web', role: 'owner' },
+    { kind: 'private', id: 0, name: 'private', role: null, divisionId: null },
+    { kind: 'division', id: 1, name: 'tech', role: 'member', divisionId: null },
+    { kind: 'project', id: 1, name: 'tasko-app', role: 'member', divisionId: 1 },
+    { kind: 'project', id: 2, name: 'tasko-web', role: 'owner', divisionId: 1 },
   ])
   expect((await json('/tabs', await login('ana@arcbyte.dev'))).map((t: any) => t.role)).toEqual([null, 'admin', 'person-in-charge', 'person-in-charge'])
 })
