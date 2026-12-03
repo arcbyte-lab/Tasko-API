@@ -22,6 +22,7 @@ it('a task notification carries its task, a project one its project', async () =
   expect(targets).toEqual({
     'n-assigned': [idOf('tasks', 'web-tomorrow'), null],
     'n-review-requested': [idOf('tasks', 'web-to-review'), null],
+    'n-yesterday': [idOf('tasks', 'web-in-progress'), null],
     'n-reviewed': [idOf('tasks', 'web-done'), null],
     'n-added': [null, idOf('projects', 'tasko-app')],
   })
