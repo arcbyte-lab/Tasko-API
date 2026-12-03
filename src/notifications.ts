@@ -53,13 +53,20 @@ notifications.get('/', async (c) => {
     .bind(c.get('user').id, LIMIT)
     .all<{ id: string; type: string; data: string; created_at: string; read_at: string | null; actor_id: number | null; actor_name: string | null }>()
   return c.json(
-    results.map((n) => ({
-      id: n.id,
-      text: textOf(n.type, n.actor_name ?? 'Someone', JSON.parse(n.data)),
-      createdAt: iso(n.created_at),
-      actor: n.actor_id === null ? null : { id: n.actor_id, name: n.actor_name },
-      readAt: iso(n.read_at),
-    })),
+    results.map((n) => {
+      const data = JSON.parse(n.data) as Data
+      // What the row opens (0038): its task, or the project it added you to. An unknown type opens nothing.
+      const known = Object.hasOwn(TEXT, n.type)
+      return {
+        id: n.id,
+        text: textOf(n.type, n.actor_name ?? 'Someone', data),
+        createdAt: iso(n.created_at),
+        actor: n.actor_id === null ? null : { id: n.actor_id, name: n.actor_name },
+        readAt: iso(n.read_at),
+        taskId: known ? (data.taskId ?? null) : null,
+        projectId: known ? (data.projectId ?? null) : null,
+      }
+    }),
   )
 })
 
