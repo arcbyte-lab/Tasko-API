@@ -444,6 +444,46 @@ tasks.patch('/personal-tasks/:id{[0-9]+}', async (c) => {
   return c.json(toTask(row!))
 })
 
+/** The parent's editors (arcbyte decisions 0007, 0028): its creator, its assignee and its reviewers. */
+async function isParentEditor(db: D1Database, parent: TeamTask & { creator_id: number }, me: number) {
+  return parent.creator_id === me || parent.assignee_id === me || (await isReviewer(db, parent, me))
+}
+
+async function assertParentEditor(db: D1Database, parent: TeamTask & { creator_id: number }, me: number) {
+  if (!(await isParentEditor(db, parent, me))) {
+    throw new HTTPException(403, { message: "Only the task's creator, assignee or a reviewer can change its sub-tasks" })
+  }
+}
+
+/** 409 on a cancelled project's task (decision 0029). A23 puts this on every task and project write. */
+async function assertProjectOpen(db: D1Database, task: TeamTask) {
+  if (task.project_id !== null && (await db.prepare('select status from projects where id = ?').bind(task.project_id).first('status')) === 'cancelled') {
+    throw new HTTPException(409, { message: 'This project is cancelled' })
+  }
+}
+
+/** Whether [id] has a sub-task that is not done; archived ones don't count. */
+async function hasOpenSubtasks(db: D1Database, table: 'tasks' | 'personal_tasks', id: number | string) {
+  const live = table === 'tasks' ? ' and cancelled_date is null' : ''
+  return !!(await db.prepare(`select 1 from ${table} where parent_id = ? and status != 'done'${live} limit 1`).bind(id).first())
+}
+
+/** The parent cannot go to review or done while a sub-task is open (decision 0028). */
+async function assertSubtasksDone(db: D1Database, table: 'tasks' | 'personal_tasks', id: number | string, to: string) {
+  if ((to === 'review' || to === 'done') && (await hasOpenSubtasks(db, table, id))) {
+    throw new HTTPException(409, { message: 'Finish its sub-tasks first' })
+  }
+}
+
+/** The live sub-task `:subId` of the task `:id`: 404 if it isn't one of its sub-tasks. */
+async function subtaskOf(c: Context<AppEnv>) {
+  const row = await c.env.DB.prepare('select id, name, assignee_id from tasks where id = ? and parent_id = ? and cancelled_date is null')
+    .bind(c.req.param('subId'), c.req.param('id'))
+    .first<{ id: number; name: string; assignee_id: number | null }>()
+  if (!row) throw new HTTPException(404, { message: 'No such sub-task' })
+  return row
+}
+
 /** A sub-task stays in its parent's tab and starts with the parent's assignee, if they can still be assigned there. */
 /** Sub-tasks are one level deep: a sub-task can't have its own. */
 async function assertTopLevel(db: D1Database, table: 'tasks' | 'personal_tasks', id: string) {
@@ -455,8 +495,12 @@ async function assertTopLevel(db: D1Database, table: 'tasks' | 'personal_tasks',
 tasks.post('/tasks/:id{[0-9]+}/subtasks', async (c) => {
   const parent = await liveTask(c)
   await assertTopLevel(c.env.DB, 'tasks', c.req.param('id'))
-  const { name } = await readFields(c, ['name'])
+  await assertParentEditor(c.env.DB, parent, c.get('user').id)
+  await assertProjectOpen(c.env.DB, parent)
+  const { name, ...f } = await readFields(c, ['name'])
   const tab = tabOf(parent)
+  // An assignee picked in the add row (frame `… ! sub-task ! add`); else the parent's, if still assignable.
+  await assertAssignable(c.env.DB, tab.kind, tab.id, f.assigneeId)
   const keep = parent.assignee_id !== null && (await isAssignable(c.env.DB, tab.kind, tab.id, parent.assignee_id))
   const [inserted] = await c.env.DB.batch<TaskRow>([
     insertTeamTask(
@@ -464,7 +508,7 @@ tasks.post('/tasks/:id{[0-9]+}/subtasks', async (c) => {
       {
         division_id: parent.division_id,
         project_id: parent.project_id,
-        assignee_id: keep ? parent.assignee_id : null,
+        assignee_id: 'assigneeId' in f ? f.assigneeId! : keep ? parent.assignee_id : null,
         parent_id: parent.id,
         creator_id: c.get('user').id,
       },
@@ -493,18 +537,111 @@ tasks.post('/personal-tasks/:id{[0-9]+}/subtasks', async (c) => {
   return c.json(toTask((await insertPersonalTask(c.env.DB, c.get('user').id, Number(c.req.param('id')), { name }))!), 201)
 })
 
+/** Rename or reassign a sub-task: the parent's editors (decision 0028). */
+tasks.patch('/tasks/:id{[0-9]+}/subtasks/:subId{[0-9]+}', async (c) => {
+  const me = c.get('user').id
+  const parent = await liveTask(c)
+  await assertParentEditor(c.env.DB, parent, me)
+  await assertProjectOpen(c.env.DB, parent)
+  const sub = await subtaskOf(c)
+  const body = await readFields(c, [])
+  const f: Fields = {}
+  if ('name' in body) f.name = body.name
+  if ('assigneeId' in body) f.assigneeId = body.assigneeId
+  if (Object.keys(f).length === 0) throw bad('Send name or assigneeId')
+  const tab = tabOf(parent)
+  await assertAssignable(c.env.DB, tab.kind, tab.id, f.assigneeId)
+  const set = setClause(f, false)
+  const [updated] = await c.env.DB.batch<TaskRow>([
+    c.env.DB.prepare(`update tasks set ${set.sql} where id = ? returning ${TEAM_TASK_COLUMNS}`).bind(...set.values, sub.id),
+    // A sub-task's log is its parent's.
+    logRow(
+      c.env.DB,
+      {
+        actor: c.get('user'), action: 'subtask.changed', subject: { type: 'task', id: parent.id, label: parent.name },
+        divisionId: parent.division_id, projectId: parent.project_id,
+        changes: {
+          subtask: sub.name,
+          ...('name' in f ? { name: [sub.name, f.name] } : {}),
+          ...('assigneeId' in f ? { assigneeId: [sub.assignee_id, f.assigneeId] } : {}),
+        },
+      },
+      true,
+    ),
+  ])
+  const row = updated.results[0]!
+  if (row.assignee_id !== null && row.assignee_id !== sub.assignee_id) {
+    await notify(c.env.DB, [row.assignee_id], 'task_assigned', { taskId: row.id, taskName: row.name, actorId: me })
+  }
+  return c.json(toTask(row))
+})
+
+/** Delete a sub-task: the parent's editors. It is archived (0019), so its comments and proofs stay. */
+tasks.delete('/tasks/:id{[0-9]+}/subtasks/:subId{[0-9]+}', async (c) => {
+  const parent = await liveTask(c)
+  await assertParentEditor(c.env.DB, parent, c.get('user').id)
+  await assertProjectOpen(c.env.DB, parent)
+  const sub = await subtaskOf(c)
+  await c.env.DB.batch([
+    c.env.DB.prepare("update tasks set cancelled_date = datetime('now'), updated_at = datetime('now') where id = ?").bind(sub.id),
+    logRow(
+      c.env.DB,
+      {
+        actor: c.get('user'), action: 'subtask.deleted', subject: { type: 'task', id: parent.id, label: parent.name },
+        divisionId: parent.division_id, projectId: parent.project_id, changes: { subtask: sub.name },
+      },
+      true,
+    ),
+  ])
+  return c.body(null, 204)
+})
+
+/** A personal sub-task: its owner renames it. */
+tasks.patch('/personal-tasks/:id{[0-9]+}/subtasks/:subId{[0-9]+}', async (c) => {
+  await ownPersonalTask(c)
+  const { name } = await readFields(c, ['name'])
+  const row = await c.env.DB.prepare(
+    `update personal_tasks set title = ?, updated_at = datetime('now') where id = ? and parent_id = ? and user_id = ? returning ${PERSONAL_TASK_COLUMNS}`,
+  )
+    .bind(name, c.req.param('subId'), c.req.param('id'), c.get('user').id)
+    .first<TaskRow>()
+  if (!row) throw new HTTPException(404, { message: 'No such sub-task' })
+  return c.json(toTask(row))
+})
+
+/** A personal sub-task: its owner deletes it. Nothing hangs off a personal task, so it goes. */
+tasks.delete('/personal-tasks/:id{[0-9]+}/subtasks/:subId{[0-9]+}', async (c) => {
+  await ownPersonalTask(c)
+  const { meta } = await c.env.DB.prepare('delete from personal_tasks where id = ? and parent_id = ? and user_id = ?')
+    .bind(c.req.param('subId'), c.req.param('id'), c.get('user').id)
+    .run()
+  if (meta.changes === 0) throw new HTTPException(404, { message: 'No such sub-task' })
+  return c.body(null, 204)
+})
+
 tasks.patch('/tasks/:id{[0-9]+}/status', async (c) => {
   const me = c.get('user').id
   const { to, body } = await newStatus(c)
   // Only in a tab the viewer can see; then the assignee ticks it, or anyone if it's unassigned.
   const task = await liveTask(c)
   if (task.assignee_id !== null && task.assignee_id !== me) {
-    throw new HTTPException(403, { message: 'Only the assignee can change this task' })
+    // A sub-task's parent's editors may tick it too (decision 0028).
+    const parent =
+      task.parent_id === null
+        ? null
+        : await c.env.DB.prepare('select division_id, project_id, assignee_id, creator_id from tasks where id = ?')
+            .bind(task.parent_id)
+            .first<TeamTask & { creator_id: number }>()
+    if (!parent || !(await isParentEditor(c.env.DB, parent, me))) {
+      throw new HTTPException(403, { message: 'Only the assignee can change this task' })
+    }
   }
+  if (task.parent_id !== null) await assertProjectOpen(c.env.DB, task)
 
   const also = teamMove(task.status, to, task.required_proof_type !== null)
   if (also === null) throw notAllowed(task.status, to)
   const proof = to === 'review' ? proofLink(body.proofUrl) : null
+  await assertSubtasksDone(c.env.DB, 'tasks', task.id, to)
   const log = logRow(
     c.env.DB,
     {
@@ -546,6 +683,7 @@ tasks.patch('/personal-tasks/:id{[0-9]+}/status', async (c) => {
 
   const also = personalMove(task.status, to)
   if (also === null) throw notAllowed(task.status, to)
+  await assertSubtasksDone(c.env.DB, 'personal_tasks', c.req.param('id'), to)
   const row = await c.env.DB.prepare(
     `update personal_tasks set status = ?1, ${also ? also + ', ' : ''}updated_at = datetime('now')
      where id = ?2 and status = ?3 returning ${PERSONAL_TASK_COLUMNS}`,
@@ -590,7 +728,9 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
   const repeatable = tab.kind === 'division' && task.parent_id === null
   const [tabRow, subtasks, comments, assignee, reviewer, proofs, pending, canViewLog] = await Promise.all([
     c.env.DB.prepare(`select name from ${tab.kind === 'project' ? 'projects' : 'divisions'} where id = ?`).bind(tab.id).first<string>('name'),
-    c.env.DB.prepare(`select ${TEAM_TASK_COLUMNS} from tasks where parent_id = ? order by created_at, id`).bind(c.req.param('id')).all<TaskRow>(),
+    c.env.DB.prepare(`select ${TEAM_TASK_COLUMNS} from tasks where parent_id = ? and cancelled_date is null order by created_at, id`)
+      .bind(c.req.param('id'))
+      .all<TaskRow>(),
     c.env.DB.prepare(
       `select u.id, u.name, coalesce(c.comment, '') body, c.created_at from comments c join users u on u.id = c.user_id
        where c.task_id = ? and c.deleted_at is null order by c.created_at, c.id`,
@@ -698,6 +838,7 @@ tasks.post('/tasks/:id{[0-9]+}/reviews', async (c) => {
   const { approve, reason } = await readBody(c)
   if (typeof approve !== 'boolean') throw bad('approve must be true or false')
   if (reason != null && typeof reason !== 'string') throw bad('reason must be a string')
+  if (approve) await assertSubtasksDone(c.env.DB, 'tasks', task.id, 'done')
 
   const id = c.req.param('id')
   const also = approve ? "completed_date = datetime('now')" : 'completed_date = null, review_date = null'

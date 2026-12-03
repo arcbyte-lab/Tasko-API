@@ -35,6 +35,7 @@ describe('producers', () => {
   })
 
   it('sending a task to review notifies every reviewer but the actor', async () => {
+    await env.DB.prepare("update tasks set status = 'done' where parent_id in (5, 23)").run() // sub-tasks first (0028)
     await send('PATCH', '/tasks/5/status', { status: 'review', proofUrl: 'https://example.com/p' }) // tasko-web: reviewers are Mira (author) and Ana (person-in-charge)
     expect((await rows()).map((r) => [r.type, r.notifiable_id, r.data.taskId])).toEqual([['task_review_requested', 2, 5]])
     expect((await bell(await login('ana@arcbyte.dev')))[0].text).toBe('Mira sent Fix login redirect for review')
@@ -47,6 +48,7 @@ describe('producers', () => {
 
   it('an author who left the project is no longer a reviewer to notify', async () => {
     await env.DB.batch([
+      env.DB.prepare("update tasks set status = 'done' where parent_id = 5"), // sub-tasks first (0028)
       env.DB.prepare('update tasks set assignee_id = 3 where id = 5'), // Budi's now
       env.DB.prepare('delete from project_members where project_id = 2 and user_id = 1'), // Mira, tasko-web's author, leaves
     ])

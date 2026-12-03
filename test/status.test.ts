@@ -14,6 +14,7 @@ const row = (sql: string) => env.DB.prepare(sql).first<any>()
 
 describe('personal tasks', () => {
   it('open → done sets completed_at', async () => {
+    await env.DB.prepare("update personal_tasks set status = 'done' where parent_id = 1").run() // its sub-tasks first (0028)
     const res = await tick('/personal-tasks/1', 'done')
     expect(res.status).toBe(200)
     const task = (await res.json()) as any
@@ -51,6 +52,7 @@ describe('team tasks', () => {
   })
 
   it('open → review when a proof is required, with its link: review_date set, proof stored', async () => {
+    await env.DB.prepare("update tasks set status = 'done' where parent_id = 5").run() // its sub-tasks first (0028)
     const res = await tick('/tasks/5', 'review', mira, { proofUrl: ' https://drive.google.com/file/d/abc/view ' })
     expect(res.status).toBe(200)
     expect(((await res.json()) as any).status).toBe('review')
