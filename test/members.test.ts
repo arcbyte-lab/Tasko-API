@@ -46,9 +46,9 @@ it('refuses an add from a plain member, an owner role from a non-owner, and bad 
   expect((await add(mira, { userId: lina })).status).toBe(422)
 })
 
-it('an owner can add another owner', async () => {
+it('nobody adds a second owner: ownership moves by handover (0023)', async () => {
   const lina = await newUser()
-  expect((await (await add(mira, { userId: lina, role: 'owner' })).json()) as any).toMatchObject({ role: 'owner' })
+  expect((await add(mira, { userId: lina, role: 'owner' })).status).toBe(422)
 })
 
 it('changes roles; only an owner touches the owner role; the last owner stays', async () => {
@@ -60,10 +60,34 @@ it('changes roles; only an owner touches the owner role; the last owner stays', 
   expect((await setRole(ana, 3, 'owner')).status).toBe(403)
   expect((await setRole(mira, 999, 'member')).status).toBe(404)
   expect((await setRole(mira, 1, 'member')).status).toBe(422)
+})
 
-  expect((await setRole(mira, 2, 'owner')).status).toBe(200)
-  expect((await setRole(mira, 1, 'member')).status).toBe(200)
+const roles = async () =>
+  Object.fromEntries(
+    (await env.DB.prepare('select user_id, role from project_members where project_id = 2 and user_id in (1, 2, 3)').all<{ user_id: number; role: string }>())
+      .results.map((r) => [r.user_id, r.role]),
+  )
+
+it('making someone owner hands it over: the old owner becomes a member (0023)', async () => {
+  const res = await setRole(mira, 2, 'owner')
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual({ user: { id: 2, name: 'Ana' }, role: 'owner' })
+  expect(await roles()).toEqual({ 1: 'member', 2: 'owner', 3: 'member' })
+  expect((await env.DB.prepare("select count(*) n from project_members where project_id = 2 and role = 'owner'").first('n'))).toBe(1)
+  const logs = await env.DB.prepare("select target_user_id, changes from activity_logs where action = 'member.role_changed' order by id").all<{ target_user_id: number | null; changes: string }>()
+  expect(logs.results.map((l) => JSON.parse(l.changes).role)).toEqual([['person-in-charge', 'owner'], ['owner', 'member']])
+
+  // Mira is a plain member now; Ana's own row is locked.
+  expect((await setRole(mira, 3, 'viewer')).status).toBe(403)
   expect((await setRole(ana, 2, 'member')).status).toBe(422)
+  expect((await remove(ana, 2)).status).toBe(422)
+})
+
+it('a PIC can neither hand over nor be handed a second owner by the index', async () => {
+  expect((await setRole(ana, 3, 'owner')).status).toBe(403)
+  await expect(
+    env.DB.prepare("update project_members set role = 'owner' where project_id = 2 and user_id = 3").run(),
+  ).rejects.toThrow()
 })
 
 it('removes members; a plain member or a non-owner cannot remove an owner', async () => {

@@ -12,11 +12,11 @@ const manages = (role: string | null) => role === 'owner' || role === 'person-in
 const roleIn = (db: D1Database, projectId: number, userId: number) =>
   db.prepare('select role from project_members where project_id = ? and user_id = ?').bind(projectId, userId).first<string>('role')
 
-/** SQL that is true unless the change would take away the project's last owner (?1 project, ?2 user). */
-const KEEPS_AN_OWNER = `(role != 'owner' or (select count(*) from project_members where project_id = ?1 and role = 'owner') > 1)`
 
 const ownersOnly = () => new HTTPException(403, { message: 'Only an owner can make or remove an owner' })
-const needsOwner = () => new HTTPException(422, { message: 'A project needs an owner' })
+/** The owner's own row is locked: no role change, no leaving, until they hand over (0023). */
+const handOverFirst = () => new HTTPException(422, { message: 'The owner hands the project over first' })
+const ownerByHandover = () => new HTTPException(422, { message: 'A project has one owner: make someone owner by handing it over' })
 const notMember = () => new HTTPException(404, { message: 'Not a member of this project' })
 
 function readRole(value: unknown) {
@@ -32,8 +32,11 @@ async function viewer(c: Context<AppEnv>) {
   return { id, me, myRole: await roleIn(c.env.DB, id, me) }
 }
 
-/** The project the batch just created, read back through its owner's member row, the last insert. */
-const JUST_CREATED: NewId = { sql: '(select project_id from project_members where rowid = last_insert_rowid())' }
+/**
+ * The project the batch just created. A batch is one transaction, so the
+ * newest project is this one.
+ */
+const JUST_CREATED: NewId = { sql: '(select max(id) from projects)' }
 
 const projectOf = (db: D1Database, id: number) =>
   db.prepare('select name, division_id from projects where id = ?').bind(id).first<{ name: string; division_id: number }>()
@@ -49,6 +52,35 @@ const memberLog = (c: Context<AppEnv>, project: { id: number; division_id: numbe
     true,
   )
 
+/** `members` of a new project: [{userId, role}], never the owner role or the creator (0023). */
+function readMembers(value: unknown, me: number) {
+  if (value == null) return []
+  if (!Array.isArray(value)) throw bad('members must be a list of {userId, role}')
+  const seen = new Set<number>()
+  return value.map((m: { userId?: unknown; role?: unknown }) => {
+    if (!Number.isInteger(m?.userId)) throw bad('each member needs a userId')
+    const userId = m.userId as number
+    if (userId === me) throw bad('the creator is already the owner')
+    if (seen.has(userId)) throw bad('a member is listed twice')
+    seen.add(userId)
+    const role = m.role === undefined ? 'member' : readRole(m.role)
+    if (role === 'owner') throw ownerByHandover()
+    return { userId, role }
+  })
+}
+
+/** Names of [ids], all of which must be active users: 404 for an unknown one, 422 for an inactive one. */
+async function activeUsers(db: D1Database, ids: number[]) {
+  if (!ids.length) return new Map<number, string>()
+  const { results } = await db
+    .prepare(`select id, name, is_active from users where id in (${ids.map(() => '?').join(', ')})`)
+    .bind(...ids)
+    .all<{ id: number; name: string; is_active: number }>()
+  if (results.length < ids.length) throw new HTTPException(404, { message: 'No such user' })
+  if (results.some((u) => !u.is_active)) throw new HTTPException(422, { message: 'That user is not active' })
+  return new Map(results.map((u) => [u.id, u.name]))
+}
+
 export const projects = new Hono<AppEnv>()
 
 /**
@@ -59,6 +91,7 @@ projects.post('/', async (c) => {
   const me = c.get('user').id
   const body = await readBody(c)
   const { divisionId, name, description, dueDate } = body
+  const members = readMembers(body.members, me)
   if (!Number.isInteger(divisionId)) throw bad('divisionId must be a division id')
   if (typeof name !== 'string' || !name.trim()) throw bad('name must be a non-empty string')
   if (description != null && typeof description !== 'string') throw bad('description must be a string or null')
@@ -71,6 +104,7 @@ projects.post('/', async (c) => {
     .bind(divisionId, me)
     .first<string>('role_type')
   if (role !== 'admin' && role !== 'supervisor') throw new HTTPException(403, { message: 'Only a division admin or supervisor can create a project' })
+  const users = await activeUsers(c.env.DB, members.map((m) => m.userId))
 
   // projects.due_date is a date: keep the day the user picked, not its UTC shift.
   const [project] = await c.env.DB.batch<{ id: number; name: string }>([
@@ -80,7 +114,7 @@ projects.post('/', async (c) => {
     ).bind(name.trim(), description ?? null, dueDate == null ? null : (dueDate as string).slice(0, 10), me, divisionId),
     c.env.DB.prepare(
       `insert into project_members (project_id, user_id, role, invited_by, created_at, updated_at)
-       values (last_insert_rowid(), ?, 'owner', null, datetime('now'), datetime('now'))`,
+       values (${JUST_CREATED.sql}, ?, 'owner', null, datetime('now'), datetime('now'))`,
     ).bind(me),
     logRow(
       c.env.DB,
@@ -90,8 +124,23 @@ projects.post('/', async (c) => {
       },
       true,
     ),
+    // Members picked in the create sheet (v2-A12): added as by POST /members.
+    ...members.flatMap((m) => [
+      c.env.DB.prepare(
+        `insert into project_members (project_id, user_id, role, invited_by, created_at, updated_at)
+         values (${JUST_CREATED.sql}, ?, ?, ?, datetime('now'), datetime('now'))`,
+      ).bind(m.userId, m.role, me),
+      logRow(c.env.DB, {
+        actor: c.get('user'), action: 'member.added', subject: { type: 'member', id: m.userId, label: users.get(m.userId)! },
+        divisionId: divisionId as number, projectId: JUST_CREATED, targetUserId: m.userId, changes: { role: m.role },
+      }),
+    ]),
   ])
-  return c.json({ kind: 'project', ...project.results[0], role: 'owner', divisionId }, 201)
+  const created = project.results[0]
+  if (members.length) {
+    await notify(c.env.DB, members.map((m) => m.userId), 'project_member_added', { projectId: created.id, projectName: created.name, actorId: me })
+  }
+  return c.json({ kind: 'project', ...created, role: 'owner', divisionId }, 201)
 })
 
 /** An owner or person-in-charge adds someone directly; there is no invitation step (decision 0010). */
@@ -101,7 +150,7 @@ projects.post('/:id{[0-9]+}/members', async (c) => {
   if (!Number.isInteger(body.userId)) throw bad('userId must be a user id')
   const role = 'role' in body ? readRole(body.role) : 'member'
   if (!manages(myRole)) throw new HTTPException(403, { message: 'Only an owner or person-in-charge can add members' })
-  if (role === 'owner' && myRole !== 'owner') throw ownersOnly()
+  if (role === 'owner') throw myRole === 'owner' ? ownerByHandover() : ownersOnly()
 
   const user = await c.env.DB.prepare('select id, name, is_active from users where id = ?').bind(body.userId).first<{ id: number; name: string; is_active: number }>()
   if (!user) throw new HTTPException(404, { message: 'No such user' })
@@ -128,18 +177,30 @@ projects.patch('/:id{[0-9]+}/members/:userId{[0-9]+}', async (c) => {
   const current = await roleIn(c.env.DB, id, userId)
   if (current === null) throw notMember()
   if ((role === 'owner' || current === 'owner') && myRole !== 'owner') throw ownersOnly()
-
+  if (current === 'owner') throw handOverFirst()
   const name = (await c.env.DB.prepare('select name from users where id = ?').bind(userId).first<string>('name'))!
-  const project = (await projectOf(c.env.DB, id))!
-  // The owner count is checked in the update itself, so two owners demoting each other can't both win.
-  const [{ meta }] = await c.env.DB.batch([
-    c.env.DB.prepare(
-      `update project_members set role = ?3, updated_at = datetime('now')
-       where project_id = ?1 and user_id = ?2 and (?3 = 'owner' or ${KEEPS_AN_OWNER})`,
-    ).bind(id, userId, role),
-    ...(role === current ? [] : [memberLog(c, { ...project, id }, 'member.role_changed', { id: userId, name }, { role: [current, role] })]),
+  const project = { ...(await projectOf(c.env.DB, id))!, id }
+  if (role === 'owner') {
+    // A handover (0023): the old owner steps down first, so the one-owner
+    // index holds; the new one goes up only if that happened, so two
+    // handovers at once can't both win.
+    const me = c.get('user')
+    const [, up] = await c.env.DB.batch([
+      c.env.DB.prepare("update project_members set role = 'member', updated_at = datetime('now') where project_id = ? and user_id = ? and role = 'owner'").bind(id, me.id),
+      c.env.DB.prepare("update project_members set role = 'owner', updated_at = datetime('now') where project_id = ? and user_id = ? and changes() = 1").bind(id, userId),
+      memberLog(c, project, 'member.role_changed', { id: userId, name }, { role: [current, 'owner'] }),
+      logRow(c.env.DB, {
+        actor: me, action: 'member.role_changed', subject: { type: 'member', id: me.id, label: me.name },
+        divisionId: project.division_id, projectId: id, targetUserId: me.id, changes: { role: ['owner', 'member'] },
+      }),
+    ])
+    if (!up.meta.changes) throw new HTTPException(409, { message: 'The project was handed over meanwhile' })
+    return c.json({ user: { id: userId, name }, role })
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("update project_members set role = ?3, updated_at = datetime('now') where project_id = ?1 and user_id = ?2").bind(id, userId, role),
+    ...(role === current ? [] : [memberLog(c, project, 'member.role_changed', { id: userId, name }, { role: [current, role] })]),
   ])
-  if (!meta.changes) throw needsOwner()
   return c.json({ user: { id: userId, name }, role })
 })
 
@@ -156,6 +217,7 @@ projects.delete('/:id{[0-9]+}/members/:userId{[0-9]+}', async (c) => {
   const current = self ? myRole : await roleIn(c.env.DB, id, userId)
   if (current === null) throw notMember()
   if (!self && current === 'owner' && myRole !== 'owner') throw ownersOnly()
+  if (current === 'owner') throw handOverFirst()
 
   const name = (await c.env.DB.prepare('select name from users where id = ?').bind(userId).first<string>('name'))!
   const project = { ...(await projectOf(c.env.DB, id))!, id }
@@ -176,7 +238,7 @@ projects.delete('/:id{[0-9]+}/members/:userId{[0-9]+}', async (c) => {
     ),
   )
   const [removed] = await c.env.DB.batch([
-    c.env.DB.prepare(`delete from project_members where project_id = ?1 and user_id = ?2 and ${KEEPS_AN_OWNER}`).bind(id, userId),
+    c.env.DB.prepare('delete from project_members where project_id = ?1 and user_id = ?2').bind(id, userId),
     // The log rows follow the delete; then the unassign.
     memberLog(c, project, self ? 'member.left' : 'member.removed', { id: userId, name }, { role: current, unassignedTaskIds: open.map((t) => t.id) }),
     ...unassigned,
@@ -187,6 +249,6 @@ projects.delete('/:id{[0-9]+}/members/:userId{[0-9]+}', async (c) => {
          and not exists (select 1 from project_members where project_id = ?1 and user_id = ?2)`,
     ).bind(id, userId),
   ])
-  if (!removed.meta.changes) throw needsOwner()
+  if (!removed.meta.changes) throw notMember()
   return c.body(null, 204)
 })
