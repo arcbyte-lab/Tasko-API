@@ -36,7 +36,8 @@
     { "id": "tasko-app", "name": "tasko-app", "division": "tech", "creator": "ana", "status": "planning", "dueInDays": 60, "why": "a project still in planning" },
     { "id": "old-site", "name": "old-site", "division": "tech", "creator": "ana", "status": "completed", "dueInDays": -20, "why": "a completed project" },
     { "id": "legacy-cms", "name": "legacy-cms", "division": "tech", "creator": "ana", "status": "cancelled", "dueInDays": -5, "why": "a cancelled project: read-only, left out of home (0029)" },
-    { "id": "infra", "name": "infra", "division": "ops", "creator": "eka", "status": "in_progress", "why": "an empty project, with no due date" }
+    { "id": "infra", "name": "infra", "division": "ops", "creator": "eka", "status": "in_progress", "why": "an empty project, with no due date" },
+    { "id": "brand-refresh", "name": "brand-refresh", "description": "New logo, colours and landing page for the 2027 launch.", "division": "tech", "creator": "ana", "status": "in_progress", "dueInDays": 23, "why": "the project F3's frames hold: its menu, info, team, duplicate and cancel; Mira is not in it, so her home is unchanged" }
   ],
   "projectMembers": [
     { "id": "web-mira", "user": "mira", "project": "tasko-web", "role": "owner", "why": "the one owner (0023)" },
@@ -52,7 +53,11 @@
     { "id": "cms-ana", "user": "ana", "project": "legacy-cms", "role": "owner", "why": "owner of the cancelled project" },
     { "id": "cms-mira", "user": "mira", "project": "legacy-cms", "role": "member", "why": "so the cancelled project shows for Mira in Media and Discussion" },
     { "id": "infra-eka", "user": "eka", "project": "infra", "role": "owner", "why": "owner of the empty project" },
-    { "id": "infra-fajar", "user": "fajar", "project": "infra", "role": "member", "why": "a member of the empty project" }
+    { "id": "infra-fajar", "user": "fajar", "project": "infra", "role": "member", "why": "a member of the empty project" },
+    { "id": "brand-ana", "user": "ana", "project": "brand-refresh", "role": "owner", "why": "owner of the on-hold project: every menu action (F3)" },
+    { "id": "brand-citra", "user": "citra", "project": "brand-refresh", "role": "person-in-charge", "why": "a PIC and a division lead: edits and duplicates, can't cancel (F3)" },
+    { "id": "brand-budi", "user": "budi", "project": "brand-refresh", "role": "member", "why": "a plain member: Info, Team and Leave project (F3)" },
+    { "id": "brand-dimas", "user": "dimas", "project": "brand-refresh", "role": "viewer", "why": "a viewer: the menu shows only Info and Team (F3)" }
   ],
   "tasks": [
     { "id": "web-waiting", "name": "Write onboarding copy", "division": "tech", "project": "tasko-web", "creator": "ana", "assignee": "mira", "status": "waiting", "priority": 2, "dueInDays": 2, "why": "waiting, seen by owner, PIC, member and viewer" },
@@ -79,7 +84,17 @@
     { "id": "web-busy-1", "name": "Write the release checklist", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "mira", "dueInDays": 6, "why": "one of four tasks on one day: the calendar's busiest dots" },
     { "id": "web-busy-2", "name": "Update the help pages", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "mira", "dueInDays": 6, "why": "one of four tasks on one day" },
     { "id": "web-busy-3", "name": "Clean the analytics dashboard", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "in_progress", "priority": 2, "assignee": "mira", "dueInDays": 6, "why": "one of four tasks on one day" },
-    { "id": "web-busy-4", "name": "Plan the retro", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "budi", "dueInDays": 6, "why": "one of four tasks on one day" }
+    { "id": "web-busy-4", "name": "Plan the retro", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "budi", "dueInDays": 6, "why": "one of four tasks on one day" },
+    { "id": "br-waiting", "name": "Draft the logo brief", "division": "tech", "project": "brand-refresh", "creator": "ana", "assignee": "budi", "status": "waiting", "priority": 2, "dueInDays": 5, "why": "waiting: Info counts it (F3)" },
+    { "id": "br-unassigned", "name": "Pick a type face", "division": "tech", "project": "brand-refresh", "creator": "ana", "status": "waiting", "priority": 1, "why": "waiting, unassigned and undated: a copy stays unassigned in every mode (0029)" },
+    { "id": "br-in-progress", "name": "Collect brand references", "division": "tech", "project": "brand-refresh", "creator": "ana", "assignee": "budi", "status": "in_progress", "priority": 3, "dueInDays": 3, "why": "in progress: Info counts it; a copy starts as waiting (0029)" },
+    { "id": "br-review", "name": "Approve the colour palette", "division": "tech", "project": "brand-refresh", "creator": "ana", "assignee": "budi", "reviewer": "citra", "proofRule": "image", "status": "review", "priority": 3, "dueInDays": 1, "why": "in review with a reviewer: \"tasks, team and assignees\" keeps both (0029)" },
+    { "id": "br-done", "name": "Audit the old brand", "division": "tech", "project": "brand-refresh", "creator": "ana", "assignee": "budi", "status": "done", "priority": 2, "dueInDays": -4, "completedDaysAgo": 4, "why": "done: Info counts it; a copy starts as waiting, with no due date (0029)" },
+    { "id": "br-parent", "name": "Build the landing page", "division": "tech", "project": "brand-refresh", "creator": "ana", "assignee": "budi", "status": "waiting", "priority": 3, "dueInDays": 10, "why": "a parent with sub-tasks: a copy keeps them under it (0029)" },
+    { "id": "br-sub-copy", "name": "Write the hero copy", "division": "tech", "project": "brand-refresh", "creator": "ana", "parent": "br-parent", "assignee": "budi", "status": "waiting", "priority": 2, "why": "a sub-task: Info doesn't count it, as Home doesn't" },
+    { "id": "br-sub-done", "name": "Set up the page template", "division": "tech", "project": "brand-refresh", "creator": "ana", "parent": "br-parent", "assignee": "budi", "status": "done", "priority": 2, "completedDaysAgo": 1, "why": "a done sub-task: Info doesn't count it; a copy starts it as waiting" },
+    { "id": "br-archived", "name": "Old mascot sketches", "division": "tech", "project": "brand-refresh", "creator": "ana", "assignee": "budi", "status": "waiting", "priority": 1, "archivedDaysAgo": 6, "why": "archived: Info doesn't count it and Duplicate skips it (0029)" },
+    { "id": "br-archived-sub", "name": "Mascot colour tests", "division": "tech", "project": "brand-refresh", "creator": "ana", "parent": "br-archived", "status": "waiting", "priority": 1, "why": "a sub-task of an archived task: Duplicate skips it with its parent (0029)" }
   ],
   "personalTasks": [
     { "id": "mira-todo", "owner": "mira", "title": "Buy domain", "status": "todo", "priority": 2, "dueInDays": 3, "why": "a personal task to do" },
