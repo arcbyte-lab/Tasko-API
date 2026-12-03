@@ -10,7 +10,8 @@
     { "id": "fajar", "name": "Fajar", "email": "fajar@arcbyte.dev", "why": "an ops member" },
     { "id": "gita", "name": "Gita", "email": "gita@arcbyte.dev", "why": "in a division but in no project" },
     { "id": "hana", "name": "Hana", "email": "hana@arcbyte.dev", "mustChangePassword": true, "why": "a new account that must change its password" },
-    { "id": "rangga", "name": "Rangga Aditya Pratama Wijayakusuma", "email": "rangga.aditya.pratama.wijayakusuma@arcbyte.dev", "why": "a long name and a long email" }
+    { "id": "rangga", "name": "Rangga Aditya Pratama Wijayakusuma", "email": "rangga.aditya.pratama.wijayakusuma@arcbyte.dev", "why": "a long name and a long email" },
+    { "id": "indra", "name": "Indra", "email": "indra@arcbyte.dev", "why": "only in the empty division: an empty home (v2-B10)" }
   ],
   "divisions": [
     { "id": "tech", "prefix": "TECH", "name": "tech", "why": "the busy division: every role, every project status" },
@@ -28,7 +29,8 @@
     { "id": "ops-fajar", "user": "fajar", "division": "ops", "role": "member", "joinedDaysAgo": 180, "why": "an ops member" },
     { "id": "ops-gita", "user": "gita", "division": "ops", "role": "member", "joinedDaysAgo": 60, "why": "in ops, in no project" },
     { "id": "ops-hana", "user": "hana", "division": "ops", "role": "member", "joinedDaysAgo": 1, "why": "joined yesterday, must change password" },
-    { "id": "design-citra", "user": "citra", "division": "design", "role": "admin", "joinedDaysAgo": 90, "why": "the empty division still has a lead" }
+    { "id": "design-citra", "user": "citra", "division": "design", "role": "admin", "joinedDaysAgo": 90, "why": "the empty division still has a lead" },
+    { "id": "design-indra", "user": "indra", "division": "design", "role": "member", "joinedDaysAgo": 30, "why": "nothing to do: no project, no task" }
   ],
   "projects": [
     { "id": "tasko-web", "name": "tasko-web", "division": "tech", "creator": "mira", "status": "in_progress", "dueInDays": 30, "why": "the main project: every role, every task status" },
