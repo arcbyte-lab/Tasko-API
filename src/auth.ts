@@ -134,6 +134,35 @@ me.post('/password', async (c) => {
   return c.body(null, 204)
 })
 
+/** Loose on purpose: an @ with something either side and a dot after it. */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * Name, email, or both (v2-A9, 0031). A changed email ends every login of
+ * the user, this one too (0039); a name alone doesn't. Role and division
+ * are set by an admin, so anything else in the body is ignored.
+ */
+me.patch('/', async (c) => {
+  const body = await c.req.json<{ name?: unknown; email?: unknown } | null>().catch(() => null)
+  const user = c.get('user')
+  const name = body?.name === undefined ? user.name : typeof body.name === 'string' ? body.name.trim() : ''
+  const email = body?.email === undefined ? user.email : typeof body.email === 'string' ? body.email.trim() : ''
+  if (!name) throw new HTTPException(400, { message: 'the name must not be empty' })
+  if (!EMAIL.test(email)) throw new HTTPException(400, { message: 'the email is not a valid address' })
+  const taken = await c.env.DB.prepare('select 1 from users where email = ? collate nocase and id != ?').bind(email, user.id).first()
+  if (taken) throw new HTTPException(409, { message: 'That email is already in use' })
+
+  // The same address in another case is not a change.
+  const emailChanged = email.toLowerCase() !== user.email.toLowerCase()
+  await c.env.DB.batch([
+    c.env.DB.prepare("update users set name = ?, email = ?, updated_at = datetime('now') where id = ?").bind(name, email, user.id),
+    ...(emailChanged
+      ? [c.env.DB.prepare("delete from personal_access_tokens where tokenable_type = 'user' and tokenable_id = ?").bind(user.id)]
+      : []),
+  ])
+  return c.json({ ...user, name, email } satisfies User)
+})
+
 /**
  * While must_change_password is set, only /me, the password change and
  * logout answer; everything else is 403 with a code the app can act on.
