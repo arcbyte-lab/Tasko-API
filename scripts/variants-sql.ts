@@ -25,6 +25,7 @@ const REFS: Record<string, Record<string, string>> = {
   projectMembers: { user: 'users', project: 'projects' },
   tasks: { division: 'divisions', project: 'projects', creator: 'users', assignee: 'users', reviewer: 'users' },
   personalTasks: { owner: 'users' },
+  notifications: { user: 'users', actor: 'users', task: 'tasks', project: 'projects' },
 }
 
 const q = (v: unknown) => (v === undefined || v === null ? 'null' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`)
@@ -94,6 +95,20 @@ export function variantsSql(v: Variants) {
         `insert into proofs (task_id, user_id, file, kind, file_key, created_at, updated_at) values (${i + 1}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(file)}, ${q(t.proofRule)}, ${q(key)}, datetime('now', '-1 hours'), datetime('now', '-1 hours'));`,
       ]
     }),
+    // Mira's bell (0038): `data` as notify() writes it, so GET /notifications
+    // words it and finds its target. Their ids are the slugs, in SQL and export.
+    ...(v.notifications ?? []).map((n) => {
+      const task = n.task === undefined ? undefined : v.tasks.find((t) => t.id === n.task)!
+      const project = n.project === undefined ? undefined : v.projects.find((p) => p.id === n.project)!
+      const data = {
+        actorId: ref('notifications', 'actor', n.actor),
+        ...(task && { taskId: ref('notifications', 'task', n.task), taskName: task.name }),
+        ...(n.approved !== undefined && { approved: n.approved }),
+        ...(project && { projectId: ref('notifications', 'project', n.project), projectName: project.name }),
+      }
+      const at = `datetime('now', '-${n.hoursAgo ?? 0} hours')`
+      return `insert into notifications (id, type, notifiable_type, notifiable_id, data, read_at, created_at, updated_at) values (${q(n.id)}, ${q(n.type)}, 'user', ${ref('notifications', 'user', n.user)}, ${q(JSON.stringify(data))}, ${n.read ? at : 'null'}, ${at}, ${at});`
+    }),
     ...v.personalTasks.map(
       (t, i) =>
         `insert into personal_tasks (id, user_id, title, note, status, priority_level, due_date, completed_at, created_at, updated_at) values (${i + 1}, ${ref('personalTasks', 'owner', t.owner)}, ${q(t.title)}, ${q(t.note)}, ${q(t.status)}, ${q(t.priority ?? 2)}, ${day(t.dueInDays)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${NOW}, ${NOW});`,
@@ -105,7 +120,8 @@ export function variantsSql(v: Variants) {
   for (const [kind, rows] of Object.entries(v)) {
     if (!Array.isArray(rows)) continue
     fixture[kind] = rows.map((r, i) => {
-      const out: Record<string, unknown> = { ...r, id: i + 1, slug: r.id }
+      // A notification's id is a string in the table, so it keeps its slug.
+      const out: Record<string, unknown> = { ...r, id: kind === 'notifications' ? r.id : i + 1, slug: r.id }
       for (const field of Object.keys(REFS[kind] ?? {})) if (r[field] !== undefined) out[field] = ref(kind, field, r[field])
       if (kind === 'tasks') out.code = codeOf.get(r.id)
       return out

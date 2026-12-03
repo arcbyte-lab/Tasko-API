@@ -67,11 +67,28 @@
     { "id": "cms-frozen", "name": "Migrate CMS users", "division": "tech", "project": "legacy-cms", "creator": "ana", "assignee": "mira", "status": "in_progress", "priority": 3, "dueInDays": -6, "why": "an open task frozen by its cancelled project (0029)" },
     { "id": "tech-division-task", "name": "Renew SSL certificate", "division": "tech", "creator": "ana", "assignee": "mira", "reviewer": "ana", "proofRule": "image", "status": "waiting", "priority": 3, "dueInDays": 5, "why": "a division task with no project; its default reviewer is the first lead by join date (0036)" },
     { "id": "tech-division-review", "name": "Rotate server keys", "division": "tech", "creator": "citra", "assignee": "budi", "reviewer": "ana", "proofRule": "link", "status": "review", "priority": 4, "dueInDays": -1, "why": "a division task in review; past due but not overdue, because review waits on the reviewer (0004)" },
-    { "id": "ops-waiting", "name": "Check backup restore", "division": "ops", "creator": "eka", "assignee": "fajar", "status": "waiting", "priority": 2, "dueInDays": 1, "why": "a task in the second division, for leads who see more than one" }
+    { "id": "ops-waiting", "name": "Check backup restore", "division": "ops", "creator": "eka", "assignee": "fajar", "status": "waiting", "priority": 2, "dueInDays": 1, "why": "a task in the second division, for leads who see more than one" },
+    { "id": "web-overdue", "name": "Fix the broken sign-up link", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 4, "assignee": "mira", "dueInDays": -3, "why": "Mira's overdue count and the OVERDUE group; with the next two, a past day ringed overdue, review and done" },
+    { "id": "web-overdue-review", "name": "Check the invoice export", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "review", "priority": 2, "assignee": "budi", "dueInDays": -3, "reviewer": "ana", "proofRule": "file", "why": "review on a past day: not overdue, it waits on its reviewer (0004)" },
+    { "id": "web-overdue-done", "name": "Rename the staging bucket", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "done", "priority": 2, "assignee": "mira", "dueInDays": -3, "completedDaysAgo": 3, "why": "done on that same past day" },
+    { "id": "web-today", "name": "Reply to the design review", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "in_progress", "priority": 2, "assignee": "mira", "dueInDays": 0, "why": "the TODAY group and Mira's due-soon count; today is ringed open, review (web-review) and done" },
+    { "id": "web-today-done", "name": "Book the team room", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "done", "priority": 2, "assignee": "mira", "dueInDays": 0, "completedDaysAgo": 0, "why": "done today, in Completed" },
+    { "id": "web-tomorrow", "name": "Prepare the sprint demo", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "mira", "dueInDays": 1, "why": "the TOMORROW group and Mira's due-soon count" },
+    { "id": "web-to-review", "name": "Check the onboarding screenshots", "division": "tech", "project": "tasko-web", "creator": "mira", "status": "review", "priority": 2, "assignee": "budi", "dueInDays": 1, "reviewer": "mira", "proofRule": "image", "why": "Mira's to-review count: made by her, assigned to someone else, in review" },
+    { "id": "web-busy-1", "name": "Write the release checklist", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "mira", "dueInDays": 6, "why": "one of four tasks on one day: the calendar's busiest dots" },
+    { "id": "web-busy-2", "name": "Update the help pages", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "mira", "dueInDays": 6, "why": "one of four tasks on one day" },
+    { "id": "web-busy-3", "name": "Clean the analytics dashboard", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "in_progress", "priority": 2, "assignee": "mira", "dueInDays": 6, "why": "one of four tasks on one day" },
+    { "id": "web-busy-4", "name": "Plan the retro", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 2, "assignee": "budi", "dueInDays": 6, "why": "one of four tasks on one day" }
   ],
   "personalTasks": [
     { "id": "mira-todo", "owner": "mira", "title": "Buy domain", "status": "todo", "priority": 2, "dueInDays": 3, "why": "a personal task to do" },
     { "id": "mira-in-progress", "owner": "mira", "title": "Book dentist", "status": "in_progress", "priority": 2, "dueInDays": 0, "why": "a personal task in progress" },
     { "id": "mira-done", "owner": "mira", "title": "Buy groceries", "status": "done", "priority": 2, "dueInDays": -1, "completedDaysAgo": 1, "why": "a personal task done" }
+  ],
+  "notifications": [
+    { "id": "n-assigned", "user": "mira", "type": "task_assigned", "actor": "ana", "task": "web-tomorrow", "hoursAgo": 1, "why": "unread, today: a task assigned to Mira" },
+    { "id": "n-review-requested", "user": "mira", "type": "task_review_requested", "actor": "budi", "task": "web-to-review", "hoursAgo": 3, "why": "unread, today: a task sent for Mira's review" },
+    { "id": "n-reviewed", "user": "mira", "type": "task_reviewed", "actor": "ana", "task": "web-done", "approved": true, "read": true, "hoursAgo": 50, "why": "read, two days ago: Mira's task approved" },
+    { "id": "n-added", "user": "mira", "type": "project_member_added", "actor": "ana", "project": "tasko-app", "read": true, "hoursAgo": 120, "why": "read, five days ago: Mira added to a project" }
   ]
 }
