@@ -91,7 +91,7 @@ describe('notifications (v2-A6)', () => {
     const res = await api(await login('mira@arcbyte.dev'), '/notifications')
     expect(res.status).toBe(200)
     const list = (await res.json()) as { id: string; text: string; readAt: string | null }[]
-    expect(list.map((n) => n.id)).toEqual(['n-assigned', 'n-review-requested', 'n-reviewed', 'n-added'])
+    expect(list.map((n) => n.id)).toEqual(['n-assigned', 'n-review-requested', 'n-yesterday', 'n-reviewed', 'n-added'])
     expect(list[1].text).toBe('Budi sent Check the onboarding screenshots for review')
     expect(list.filter((n) => n.readAt === null)).toHaveLength(2)
   })
@@ -107,5 +107,13 @@ describe('the fixture', () => {
     const n = f.notifications.find((n) => n.slug === 'n-review-requested')!
     expect(n.id).toBe('n-review-requested')
     expect(n.task).toBe(idOf('tasks', 'web-to-review'))
+  })
+})
+
+describe('notification pages (v2-B11)', () => {
+  it('Ana has more than one page of ten, two unread', async () => {
+    const list = (await (await api(await login('ana@arcbyte.dev'), '/notifications')).json()) as { readAt: string | null }[]
+    expect(list.length).toBeGreaterThan(10)
+    expect(list.filter((n) => n.readAt === null)).toHaveLength(2)
   })
 })
