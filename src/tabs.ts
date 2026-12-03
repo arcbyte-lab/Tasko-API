@@ -89,11 +89,13 @@ tabs.get('/', async (c) => {
      select 'project', p.id, p.name,
        (select m.role from project_members m where m.project_id = p.id and m.user_id = ?1),
        p.division_id
-     from projects p where ${VISIBLE_PROJECT}
+     from projects p where ${VISIBLE_PROJECT} and p.status != 'cancelled'
      order by kind, id`,
   )
     .bind(me)
     .all()
+  // A cancelled project leaves the tab list, so it leaves home, the calendar, the counts and My Tasks
+  // (0029; v2-A7). VISIBLE_PROJECT keeps it everywhere else: its tasks, Media and Discussion stay reachable.
   // `role` is the viewer's, so the app knows which buttons to show; the server still checks every change.
   // A project's `divisionId` tells it whose leads may duplicate it (0029); null on the others.
   return c.json([{ kind: 'private', id: 0, name: 'private', role: null, divisionId: null }, ...results])
