@@ -1,0 +1,77 @@
+{
+  "about": "Tasko v2 seed base (v2-A2). The cases every screen builds on; features add their own (plan rule 9). The seed script (v2-A5) fills staging from this file and exports it to Tasko-Flutter's fixtures. Ids are readable slugs; dates are days from today, in the team's day (UTC+7). Spec: arcbyte ideas/tasko/hacker/v2-domain-model.md.",
+  "users": [
+    { "id": "mira", "name": "Mira", "email": "mira@arcbyte.dev", "why": "the main viewer: project owner, division member, has personal tasks" },
+    { "id": "ana", "name": "Ana", "email": "ana@arcbyte.dev", "why": "first lead of tech by join date, so the default reviewer of tech's division tasks (0036)" },
+    { "id": "budi", "name": "Budi", "email": "budi@arcbyte.dev", "why": "a plain project member" },
+    { "id": "citra", "name": "Citra", "email": "citra@arcbyte.dev", "why": "a second tech lead (supervisor), joined after Ana" },
+    { "id": "dimas", "name": "Dimas", "email": "dimas@arcbyte.dev", "why": "a viewer in both tech and tasko-web: reads, never acts" },
+    { "id": "eka", "name": "Eka", "email": "eka@arcbyte.dev", "why": "the lead of ops, owner of its empty project" },
+    { "id": "fajar", "name": "Fajar", "email": "fajar@arcbyte.dev", "why": "an ops member" },
+    { "id": "gita", "name": "Gita", "email": "gita@arcbyte.dev", "why": "in a division but in no project" },
+    { "id": "hana", "name": "Hana", "email": "hana@arcbyte.dev", "mustChangePassword": true, "why": "a new account that must change its password" },
+    { "id": "rangga", "name": "Rangga Aditya Pratama Wijayakusuma", "email": "rangga.aditya.pratama.wijayakusuma@arcbyte.dev", "why": "a long name and a long email" }
+  ],
+  "divisions": [
+    { "id": "tech", "prefix": "TECH", "name": "tech", "why": "the busy division: every role, every project status" },
+    { "id": "ops", "prefix": "OPS", "name": "ops", "why": "a second division, with one empty project" },
+    { "id": "design", "prefix": "DSGN", "name": "design", "why": "an empty division: members, no projects, no tasks" }
+  ],
+  "divisionMembers": [
+    { "id": "tech-ana", "user": "ana", "division": "tech", "role": "admin", "joinedDaysAgo": 400, "why": "the first lead by join date" },
+    { "id": "tech-citra", "user": "citra", "division": "tech", "role": "supervisor", "joinedDaysAgo": 200, "why": "a second lead, joined later" },
+    { "id": "tech-mira", "user": "mira", "division": "tech", "role": "member", "joinedDaysAgo": 300, "why": "a division member" },
+    { "id": "tech-budi", "user": "budi", "division": "tech", "role": "member", "joinedDaysAgo": 250, "why": "a division member" },
+    { "id": "tech-dimas", "user": "dimas", "division": "tech", "role": "viewer", "joinedDaysAgo": 100, "why": "a division viewer" },
+    { "id": "tech-rangga", "user": "rangga", "division": "tech", "role": "member", "joinedDaysAgo": 30, "why": "the long name, inside tech" },
+    { "id": "ops-eka", "user": "eka", "division": "ops", "role": "admin", "joinedDaysAgo": 365, "why": "the ops lead" },
+    { "id": "ops-fajar", "user": "fajar", "division": "ops", "role": "member", "joinedDaysAgo": 180, "why": "an ops member" },
+    { "id": "ops-gita", "user": "gita", "division": "ops", "role": "member", "joinedDaysAgo": 60, "why": "in ops, in no project" },
+    { "id": "ops-hana", "user": "hana", "division": "ops", "role": "member", "joinedDaysAgo": 1, "why": "joined yesterday, must change password" },
+    { "id": "design-citra", "user": "citra", "division": "design", "role": "admin", "joinedDaysAgo": 90, "why": "the empty division still has a lead" }
+  ],
+  "projects": [
+    { "id": "tasko-web", "name": "tasko-web", "division": "tech", "creator": "mira", "status": "in_progress", "dueInDays": 30, "why": "the main project: every role, every task status" },
+    { "id": "tasko-app", "name": "tasko-app", "division": "tech", "creator": "ana", "status": "planning", "dueInDays": 60, "why": "a project still in planning" },
+    { "id": "old-site", "name": "old-site", "division": "tech", "creator": "ana", "status": "completed", "dueInDays": -20, "why": "a completed project" },
+    { "id": "legacy-cms", "name": "legacy-cms", "division": "tech", "creator": "ana", "status": "cancelled", "dueInDays": -5, "why": "a cancelled project: read-only, left out of home (0029)" },
+    { "id": "infra", "name": "infra", "division": "ops", "creator": "eka", "status": "in_progress", "why": "an empty project, with no due date" }
+  ],
+  "projectMembers": [
+    { "id": "web-mira", "user": "mira", "project": "tasko-web", "role": "owner", "why": "the one owner (0023)" },
+    { "id": "web-ana", "user": "ana", "project": "tasko-web", "role": "person-in-charge", "why": "the PIC, default reviewer of the project's tasks (0036)" },
+    { "id": "web-budi", "user": "budi", "project": "tasko-web", "role": "member", "why": "a member" },
+    { "id": "web-dimas", "user": "dimas", "project": "tasko-web", "role": "viewer", "why": "a viewer" },
+    { "id": "web-rangga", "user": "rangga", "project": "tasko-web", "role": "member", "why": "the long name in a member list" },
+    { "id": "app-ana", "user": "ana", "project": "tasko-app", "role": "owner", "why": "owner of a planning project" },
+    { "id": "app-citra", "user": "citra", "project": "tasko-app", "role": "person-in-charge", "why": "a PIC who is also a division lead" },
+    { "id": "app-mira", "user": "mira", "project": "tasko-app", "role": "member", "why": "the viewer as a plain member" },
+    { "id": "old-ana", "user": "ana", "project": "old-site", "role": "owner", "why": "owner of a completed project" },
+    { "id": "old-mira", "user": "mira", "project": "old-site", "role": "member", "why": "so the completed project shows for Mira" },
+    { "id": "cms-ana", "user": "ana", "project": "legacy-cms", "role": "owner", "why": "owner of the cancelled project" },
+    { "id": "cms-mira", "user": "mira", "project": "legacy-cms", "role": "member", "why": "so the cancelled project shows for Mira in Media and Discussion" },
+    { "id": "infra-eka", "user": "eka", "project": "infra", "role": "owner", "why": "owner of the empty project" },
+    { "id": "infra-fajar", "user": "fajar", "project": "infra", "role": "member", "why": "a member of the empty project" }
+  ],
+  "tasks": [
+    { "id": "web-waiting", "name": "Write onboarding copy", "division": "tech", "project": "tasko-web", "creator": "ana", "assignee": "mira", "status": "waiting", "priority": 2, "dueInDays": 2, "why": "waiting, seen by owner, PIC, member and viewer" },
+    { "id": "web-in-progress", "name": "Fix navbar on mobile", "division": "tech", "project": "tasko-web", "creator": "ana", "assignee": "mira", "status": "in_progress", "priority": 3, "dueInDays": 4, "why": "in progress, no proof rule: finishing goes straight to done" },
+    { "id": "web-review", "name": "Review PR #42", "division": "tech", "project": "tasko-web", "creator": "ana", "assignee": "budi", "reviewer": "ana", "proofRule": "link", "status": "review", "priority": 3, "dueInDays": 0, "why": "in review, waiting on its named reviewer (0036)" },
+    { "id": "web-done", "name": "Set up analytics", "division": "tech", "project": "tasko-web", "creator": "ana", "assignee": "mira", "status": "done", "priority": 2, "dueInDays": -2, "completedDaysAgo": 2, "why": "done" },
+    { "id": "web-needs-proof", "name": "Upload release screenshots", "division": "tech", "project": "tasko-web", "creator": "mira", "assignee": "budi", "reviewer": "ana", "proofRule": "image", "status": "in_progress", "priority": 2, "dueInDays": 3, "why": "needs proof, so it shows its reviewer chip (0036)" },
+    { "id": "web-self-review", "name": "Approve the copy deck", "division": "tech", "project": "tasko-web", "creator": "mira", "assignee": "ana", "reviewer": "ana", "proofRule": "file", "status": "in_progress", "priority": 2, "dueInDays": 5, "why": "the assignee reviews their own task (0036)" },
+    { "id": "web-unassigned", "name": "Clean up old branches", "division": "tech", "project": "tasko-web", "creator": "ana", "status": "waiting", "priority": 1, "why": "no assignee and no due date" },
+    { "id": "web-long", "name": "Reconcile the onboarding analytics events with the marketing team's naming scheme before the quarterly review", "description": "This note is long on purpose. It runs past three lines on a phone so the detail page has to wrap it, and the list row has to cut the title with an ellipsis instead of pushing the badges off the edge. Keep it in the seed.", "division": "tech", "project": "tasko-web", "creator": "rangga", "assignee": "rangga", "status": "waiting", "priority": 4, "dueInDays": 7, "why": "a long title and a long note, by the long-named user" },
+    { "id": "app-waiting", "name": "Draft API contract", "division": "tech", "project": "tasko-app", "creator": "ana", "assignee": "mira", "status": "waiting", "priority": 2, "dueInDays": 10, "why": "a task in a planning project" },
+    { "id": "old-done", "name": "Archive old blog posts", "division": "tech", "project": "old-site", "creator": "ana", "assignee": "mira", "status": "done", "priority": 1, "dueInDays": -25, "completedDaysAgo": 24, "why": "a task in a completed project" },
+    { "id": "cms-frozen", "name": "Migrate CMS users", "division": "tech", "project": "legacy-cms", "creator": "ana", "assignee": "mira", "status": "in_progress", "priority": 3, "dueInDays": -6, "why": "an open task frozen by its cancelled project (0029)" },
+    { "id": "tech-division-task", "name": "Renew SSL certificate", "division": "tech", "creator": "ana", "assignee": "mira", "reviewer": "ana", "proofRule": "image", "status": "waiting", "priority": 3, "dueInDays": 5, "why": "a division task with no project; its default reviewer is the first lead by join date (0036)" },
+    { "id": "tech-division-review", "name": "Rotate server keys", "division": "tech", "creator": "citra", "assignee": "budi", "reviewer": "ana", "proofRule": "link", "status": "review", "priority": 4, "dueInDays": -1, "why": "a division task in review; past due but not overdue, because review waits on the reviewer (0004)" },
+    { "id": "ops-waiting", "name": "Check backup restore", "division": "ops", "creator": "eka", "assignee": "fajar", "status": "waiting", "priority": 2, "dueInDays": 1, "why": "a task in the second division, for leads who see more than one" }
+  ],
+  "personalTasks": [
+    { "id": "mira-todo", "owner": "mira", "title": "Buy domain", "status": "todo", "priority": 2, "dueInDays": 3, "why": "a personal task to do" },
+    { "id": "mira-in-progress", "owner": "mira", "title": "Book dentist", "status": "in_progress", "priority": 2, "dueInDays": 0, "why": "a personal task in progress" },
+    { "id": "mira-done", "owner": "mira", "title": "Buy groceries", "status": "done", "priority": 2, "dueInDays": -1, "completedDaysAgo": 1, "why": "a personal task done" }
+  ]
+}
