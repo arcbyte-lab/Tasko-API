@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { auth, requireUser, type AppEnv } from './auth'
+import { auth, me, requirePasswordChanged, requireUser, type AppEnv } from './auth'
 import { tabs } from './tabs'
 import { tasks } from './tasks'
 import { notifications } from './notifications'
@@ -17,8 +17,10 @@ app.route('/auth', auth)
 // A signed link is its own permission (A5), so files are served before login.
 app.route('/', mediaFiles)
 app.use('*', requireUser)
+app.use('*', requirePasswordChanged)
 
 app.get('/me', (c) => c.json(c.get('user')))
+app.route('/me', me)
 
 /** Active users whose name or email contains `q`, for the member picker. */
 app.get('/users', async (c) => {

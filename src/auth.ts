@@ -1,8 +1,9 @@
 import { Hono } from 'hono'
 import { bearerAuth } from 'hono/bearer-auth'
 import { HTTPException } from 'hono/http-exception'
+import { createMiddleware } from 'hono/factory'
 
-export type User = { id: number; name: string; email: string; mustChangePassword: boolean }
+export type User = { id: number; name: string; email: string; avatar: string | null; mustChangePassword: boolean }
 
 /** How long a login lasts. */
 const TOKEN_DAYS = 30
@@ -51,10 +52,10 @@ auth.post('/login', async (c) => {
     throw new HTTPException(400, { message: 'email and password are required' })
   }
   const row = await c.env.DB.prepare(
-    'select id, name, email, password, is_active, must_change_password from users where email = ? collate nocase',
+    'select id, name, email, avatar, password, is_active, must_change_password from users where email = ? collate nocase',
   )
     .bind(email)
-    .first<{ id: number; name: string; email: string; password: string; is_active: number; must_change_password: number }>()
+    .first<{ id: number; name: string; email: string; avatar: string | null; password: string; is_active: number; must_change_password: number }>()
   const ok = await verifyPassword(password, row?.password ?? DUMMY_HASH)
   if (!row || !ok || !row.is_active) throw new HTTPException(401, { message: 'Invalid email or password' })
 
@@ -65,8 +66,8 @@ auth.post('/login', async (c) => {
   )
     .bind(row.id, await sha256(token))
     .run()
-  // ponytail: reported, not enforced; block other routes once a change-password route exists.
-  const user: User = { id: row.id, name: row.name, email: row.email, mustChangePassword: row.must_change_password === 1 }
+  // Enforced by requirePasswordChanged until POST /me/password clears it.
+  const user: User = { id: row.id, name: row.name, email: row.email, avatar: row.avatar, mustChangePassword: row.must_change_password === 1 }
   return c.json({ token, user })
 })
 
@@ -74,12 +75,12 @@ auth.post('/login', async (c) => {
 export const requireUser = bearerAuth<AppEnv>({
   verifyToken: async (token, c) => {
     const row = await c.env.DB.prepare(
-      `select t.id token_id, u.id, u.name, u.email, u.must_change_password from personal_access_tokens t
+      `select t.id token_id, u.id, u.name, u.email, u.avatar, u.must_change_password from personal_access_tokens t
        join users u on u.id = t.tokenable_id and t.tokenable_type = 'user'
        where t.token = ? and u.is_active = 1 and (t.expires_at is null or t.expires_at > datetime('now'))`,
     )
       .bind(await sha256(token))
-      .first<{ token_id: number; id: number; name: string; email: string; must_change_password: number }>()
+      .first<{ token_id: number; id: number; name: string; email: string; avatar: string | null; must_change_password: number }>()
     if (!row) return false
     // At most one write an hour per token, not one per request.
     await c.env.DB.prepare(
@@ -87,7 +88,7 @@ export const requireUser = bearerAuth<AppEnv>({
     )
       .bind(row.token_id)
       .run()
-    c.set('user', { id: row.id, name: row.name, email: row.email, mustChangePassword: row.must_change_password === 1 })
+    c.set('user', { id: row.id, name: row.name, email: row.email, avatar: row.avatar, mustChangePassword: row.must_change_password === 1 })
     c.set('tokenId', row.token_id)
     return true
   },
@@ -96,4 +97,49 @@ export const requireUser = bearerAuth<AppEnv>({
 auth.post('/logout', requireUser, async (c) => {
   await c.env.DB.prepare('delete from personal_access_tokens where id = ?').bind(c.get('tokenId')).run()
   return c.body(null, 204)
+})
+
+/** Shortest new password (v2-A4). */
+const MIN_PASSWORD = 8
+
+/**
+ * The viewer's own account. Changing the password keeps this login and signs
+ * out every other one, and clears must_change_password.
+ */
+export const me = new Hono<AppEnv>()
+
+me.post('/password', async (c) => {
+  const body = await c.req.json<{ current?: unknown; new?: unknown } | null>().catch(() => null)
+  const { current, new: next } = body ?? {}
+  if (typeof current !== 'string' || typeof next !== 'string') {
+    throw new HTTPException(400, { message: 'current and new are required' })
+  }
+  if (next.length < MIN_PASSWORD) throw new HTTPException(400, { message: `the new password needs at least ${MIN_PASSWORD} characters` })
+  if (next === current) throw new HTTPException(400, { message: 'the new password must differ from the current one' })
+
+  const user = c.get('user')
+  const row = await c.env.DB.prepare('select password from users where id = ?').bind(user.id).first<{ password: string }>()
+  if (!row || !(await verifyPassword(current, row.password))) throw new HTTPException(401, { message: 'The current password is wrong' })
+
+  await c.env.DB.batch([
+    c.env.DB.prepare("update users set password = ?, must_change_password = 0, updated_at = datetime('now') where id = ?").bind(
+      await hashPassword(next),
+      user.id,
+    ),
+    c.env.DB.prepare("delete from personal_access_tokens where tokenable_type = 'user' and tokenable_id = ? and id != ?").bind(
+      user.id,
+      c.get('tokenId'),
+    ),
+  ])
+  return c.body(null, 204)
+})
+
+/**
+ * While must_change_password is set, only /me, the password change and
+ * logout answer; everything else is 403 with a code the app can act on.
+ */
+export const requirePasswordChanged = createMiddleware<AppEnv>(async (c, next) => {
+  const open = (c.req.method === 'GET' && c.req.path === '/me') || (c.req.method === 'POST' && c.req.path === '/me/password')
+  if (c.get('user').mustChangePassword && !open) return c.json({ error: 'password_change_required' }, 403)
+  await next()
 })

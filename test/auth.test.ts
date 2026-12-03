@@ -16,7 +16,7 @@ describe('login', () => {
     const res = await post('/auth/login', { email: 'mira@arcbyte.dev', password: 'password' })
     expect(res.status).toBe(200)
     const body = (await res.json()) as { token: string; user: unknown }
-    expect(body.user).toEqual({ id: 1, name: 'Mira', email: 'mira@arcbyte.dev', mustChangePassword: false })
+    expect(body.user).toEqual({ id: 1, name: 'Mira', email: 'mira@arcbyte.dev', avatar: null, mustChangePassword: false })
     const row = await env.DB.prepare(
       "select tokenable_type, tokenable_id, token, round(julianday(expires_at) - julianday('now')) days from personal_access_tokens",
     ).first()
@@ -72,7 +72,7 @@ describe('GET /me', () => {
   it('returns the viewer and marks the token used', async () => {
     const res = await me(await login())
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ id: 1, name: 'Mira', email: 'mira@arcbyte.dev', mustChangePassword: false })
+    expect(await res.json()).toEqual({ id: 1, name: 'Mira', email: 'mira@arcbyte.dev', avatar: null, mustChangePassword: false })
     expect((await env.DB.prepare('select last_used_at from personal_access_tokens').first())!.last_used_at).not.toBeNull()
   })
 
