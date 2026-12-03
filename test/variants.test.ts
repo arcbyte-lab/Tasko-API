@@ -6,7 +6,7 @@ import variants from '../seed/variants.json'
 
 type Row = { id: string; why: string; [k: string]: unknown }
 const v = variants as unknown as Record<string, Row[]>
-const kinds = ['users', 'divisions', 'divisionMembers', 'projects', 'projectMembers', 'tasks', 'personalTasks']
+const kinds = ['users', 'divisions', 'divisionMembers', 'projects', 'projectMembers', 'tasks', 'personalTasks', 'notifications']
 const all = kinds.flatMap((k) => v[k].map((row) => ({ kind: k, row })))
 const ids = (kind: string) => new Set(v[kind].map((r) => r.id))
 const values = (kind: string, field: string) => new Set(v[kind].map((r) => r[field]))
@@ -28,6 +28,7 @@ describe('seed/variants.json', () => {
       projectMembers: [['user', 'users'], ['project', 'projects']],
       tasks: [['division', 'divisions'], ['project', 'projects'], ['creator', 'users'], ['assignee', 'users'], ['reviewer', 'users']],
       personalTasks: [['owner', 'users']],
+      notifications: [['user', 'users'], ['actor', 'users'], ['task', 'tasks'], ['project', 'projects']],
     }
     for (const [kind, fields] of Object.entries(refs)) {
       for (const row of v[kind]) {
@@ -75,5 +76,65 @@ describe('seed/variants.json', () => {
     expect(v.projects.some((p) => !v.tasks.some((t) => t.project === p.id)), 'an empty project').toBe(true)
     expect(v.divisions.some((d) => !v.projects.some((p) => p.division === d.id) && !v.tasks.some((t) => t.division === d.id)), 'an empty division').toBe(true)
     expect(v.tasks.some((t) => (t.name as string).length > 80 && ((t.description as string) ?? '').length > 200), 'a long title and note').toBe(true)
+  })
+})
+
+// v2-A6: the cases Home and My Workbench draw for Mira, by the app's own rules
+// (Tasko-Flutter task_rules: markOf, dayGroup, countWorkload). Today is day 0.
+describe('home cases for Mira (v2-A6)', () => {
+  const mira = 'mira'
+  const inDivisions = new Set(v.divisionMembers.filter((m) => m.user === mira).map((m) => m.division))
+  const inProjects = new Set(v.projectMembers.filter((m) => m.user === mira).map((m) => m.project))
+  const cancelled = new Set(v.projects.filter((p) => p.status === 'cancelled').map((p) => p.id))
+  // All Tasks (0033): every division and project task she can see; a cancelled project leaves home (0029).
+  const seen = v.tasks.filter((t) =>
+    t.project ? inProjects.has(t.project as string) && !cancelled.has(t.project as string) : inDivisions.has(t.division as string),
+  )
+  const open = (t: Row) => t.status === 'waiting' || t.status === 'in_progress'
+  const due = (t: Row) => t.dueInDays as number | undefined
+
+  it('rings: a past day overdue + review + done, today open + review + done, review only, done only, a busy day', () => {
+    const mark = (t: Row) =>
+      t.status === 'done' ? 'done' : t.status === 'review' ? 'review' : (due(t) as number) < 0 ? 'overdue' : 'open'
+    const days = new Map<number, Set<string>>()
+    for (const t of seen.filter((t) => due(t) !== undefined)) {
+      if (!days.has(due(t)!)) days.set(due(t)!, new Set())
+      days.get(due(t)!)!.add(mark(t))
+    }
+    const has = (want: string[], past?: boolean) =>
+      [...days].some(([d, m]) => (past === undefined || d < 0 === past) && m.size === want.length && want.every((k) => m.has(k)))
+    expect(has(['overdue', 'review', 'done'], true), 'past mix').toBe(true)
+    expect([...(days.get(0) ?? [])].sort(), 'today').toEqual(['done', 'open', 'review'])
+    expect(has(['review']), 'review only').toBe(true)
+    expect(has(['done']), 'done only').toBe(true)
+    const openOn = (d: number) => seen.filter((t) => due(t) === d && open(t)).length
+    expect([...days.keys()].some((d) => openOn(d) >= 4), 'a day with 4+ open tasks').toBe(true)
+  })
+
+  it('a task in every list group, and done ones for Completed', () => {
+    expect(seen.some((t) => open(t) && (due(t) ?? 0) < 0), 'OVERDUE').toBe(true)
+    expect(seen.some((t) => t.status !== 'done' && due(t) === 0), 'TODAY').toBe(true)
+    expect(seen.some((t) => t.status !== 'done' && due(t) === 1), 'TOMORROW').toBe(true)
+    expect(seen.some((t) => t.status !== 'done' && (due(t) ?? 0) > 1), 'LATER').toBe(true)
+    expect(seen.some((t) => t.status !== 'done' && due(t) === undefined), 'NO DATE').toBe(true)
+    expect(seen.filter((t) => t.status === 'done').length, 'Completed').toBeGreaterThanOrEqual(2)
+  })
+
+  it('each of Mira’s four workbench counts has a task (0018)', () => {
+    const mine = seen.filter((t) => t.assignee === mira)
+    expect(mine.some((t) => t.status === 'in_progress'), 'in progress').toBe(true)
+    expect(seen.some((t) => t.status === 'review' && t.creator === mira && t.assignee !== mira), 'to review').toBe(true)
+    expect(mine.some((t) => open(t) && (due(t) === 0 || due(t) === 1)), 'due soon').toBe(true)
+    expect(mine.some((t) => open(t) && (due(t) ?? 0) < 0), 'overdue').toBe(true)
+  })
+
+  it('Mira’s notifications: every type, read and unread, today and earlier (0038)', () => {
+    const hers = v.notifications.filter((n) => n.user === mira)
+    expect(new Set(hers.map((n) => n.type))).toEqual(
+      new Set(['task_assigned', 'task_review_requested', 'task_reviewed', 'project_member_added']),
+    )
+    expect(hers.some((n) => n.read) && hers.some((n) => !n.read), 'read and unread').toBe(true)
+    expect(hers.some((n) => (n.hoursAgo as number) < 24) && hers.some((n) => (n.hoursAgo as number) >= 24), 'today and earlier').toBe(true)
+    for (const n of hers) expect(Boolean(n.task) !== Boolean(n.project), `${n.id} points at one thing`).toBe(true)
   })
 })

@@ -73,6 +73,30 @@ describe('variants.sql', () => {
   })
 })
 
+describe('notifications (v2-A6)', () => {
+  it('land with their targets, as notify() writes them', async () => {
+    const row = await one<{ data: string; read_at: string | null }>(
+      "select data, read_at from notifications where id = 'n-review-requested'",
+    )
+    const data = JSON.parse(row!.data) as { actorId: number; taskId: number; taskName: string }
+    expect(data.actorId).toBe(idOf('users', 'budi'))
+    expect(data.taskId).toBe(idOf('tasks', 'web-to-review'))
+    expect(data.taskName).toBe('Check the onboarding screenshots')
+    expect(row!.read_at).toBeNull()
+    const added = JSON.parse((await one<{ data: string }>("select data from notifications where id = 'n-added'"))!.data)
+    expect(added.projectId).toBe(idOf('projects', 'tasko-app'))
+  })
+
+  it('reach Mira through GET /notifications, newest first, two unread', async () => {
+    const res = await api(await login('mira@arcbyte.dev'), '/notifications')
+    expect(res.status).toBe(200)
+    const list = (await res.json()) as { id: string; text: string; readAt: string | null }[]
+    expect(list.map((n) => n.id)).toEqual(['n-assigned', 'n-review-requested', 'n-reviewed', 'n-added'])
+    expect(list[1].text).toBe('Budi sent Check the onboarding screenshots for review')
+    expect(list.filter((n) => n.readAt === null)).toHaveLength(2)
+  })
+})
+
 describe('the fixture', () => {
   it('points every reference at the same integer id the SQL uses', () => {
     const t = f.tasks.find((t) => t.slug === 'web-review')!
@@ -80,5 +104,8 @@ describe('the fixture', () => {
     expect(t.reviewer).toBe(idOf('users', 'ana'))
     expect(t.project).toBe(idOf('projects', 'tasko-web'))
     expect(t.code).toMatch(/^TECH-\d{4}$/)
+    const n = f.notifications.find((n) => n.slug === 'n-review-requested')!
+    expect(n.id).toBe('n-review-requested')
+    expect(n.task).toBe(idOf('tasks', 'web-to-review'))
   })
 })
