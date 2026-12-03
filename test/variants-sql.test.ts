@@ -1,0 +1,84 @@
+import { env } from 'cloudflare:workers'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { variantsSql, type Variants } from '../scripts/variants-sql'
+import variants from '../seed/variants.json'
+import { api, login } from './helpers'
+
+// v2-A5: seed/variants.json becomes SQL and a fixture with the same ids.
+
+const v = variants as unknown as Variants
+const { statements, fixture } = variantsSql(v)
+const f = fixture as Record<string, { id: number; slug: string; [k: string]: unknown }[]>
+const one = <T>(sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args).first<T>()
+const idOf = (kind: string, slug: string) => f[kind].find((r) => r.slug === slug)!.id
+
+beforeEach(async () => {
+  await env.DB.batch([env.DB.prepare('pragma defer_foreign_keys = on'), ...statements.map((s) => env.DB.prepare(s))])
+})
+
+describe('variants.sql', () => {
+  it('writes one row per entry, with the fixture’s ids', async () => {
+    const tables: [string, string][] = [
+      ['users', 'users'], ['divisions', 'divisions'], ['divisionMembers', 'division_members'], ['projects', 'projects'],
+      ['projectMembers', 'project_members'], ['tasks', 'tasks'], ['personalTasks', 'personal_tasks'],
+    ]
+    for (const [kind, table] of tables) {
+      const { results } = await env.DB.prepare(`select id from ${table} order by id`).all<{ id: number }>()
+      expect(results.map((r) => r.id), kind).toEqual(f[kind].map((r) => r.id))
+    }
+  })
+
+  it('names a reviewer only on tasks that need proof', async () => {
+    const { results } = await env.DB.prepare('select required_proof_type p, reviewer_id r from tasks').all<{ p: string | null; r: number | null }>()
+    for (const t of results) expect(t.r !== null).toBe(t.p !== null)
+  })
+
+  it('makes Ana tech’s first lead by join date', async () => {
+    const lead = await one<{ name: string }>(
+      `select u.name from division_members m join users u on u.id = m.user_id
+       where m.division_id = ? and m.role_type in ('admin', 'supervisor') order by m.created_at, m.id limit 1`,
+      idOf('divisions', 'tech'),
+    )
+    expect(lead!.name).toBe('Ana')
+  })
+
+  it('keeps the cancelled project and Hana’s must-change-password', async () => {
+    expect((await one<{ s: string }>('select status s from projects where id = ?', idOf('projects', 'legacy-cms')))!.s).toBe('cancelled')
+    expect((await one<{ m: number }>('select must_change_password m from users where id = ?', idOf('users', 'hana')))!.m).toBe(1)
+  })
+
+  it('puts due dates on the right day, in the team’s day', async () => {
+    // Days from today in UTC+7, the same arithmetic as the SQL.
+    const teamDay = (n: number) => {
+      const d = new Date(Date.now() + 7 * 3600_000)
+      d.setUTCDate(d.getUTCDate() + n)
+      return d.toISOString().slice(0, 10)
+    }
+    for (const t of v.tasks.filter((t) => t.dueInDays !== undefined)) {
+      const row = await one<{ d: string }>("select date(due_date, '+7 hours') d from tasks where id = ?", idOf('tasks', t.id))
+      expect(row!.d, t.id).toBe(teamDay(t.dueInDays as number))
+    }
+  })
+
+  it('sends a task in review with its proof', async () => {
+    const id = idOf('tasks', 'web-review')
+    expect((await one<{ k: string }>('select kind k from proofs where task_id = ?', id))!.k).toBe('link')
+  })
+
+  it('answers /tabs for Mira', async () => {
+    const res = await api(await login('mira@arcbyte.dev'), '/tabs')
+    expect(res.status).toBe(200)
+    const names = ((await res.json()) as { name: string }[]).map((t) => t.name)
+    expect(names).toEqual(expect.arrayContaining(['tech', 'tasko-web']))
+  })
+})
+
+describe('the fixture', () => {
+  it('points every reference at the same integer id the SQL uses', () => {
+    const t = f.tasks.find((t) => t.slug === 'web-review')!
+    expect(t.assignee).toBe(idOf('users', 'budi'))
+    expect(t.reviewer).toBe(idOf('users', 'ana'))
+    expect(t.project).toBe(idOf('projects', 'tasko-web'))
+    expect(t.code).toMatch(/^TECH-\d{4}$/)
+  })
+})
