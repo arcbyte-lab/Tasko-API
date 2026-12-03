@@ -4,7 +4,7 @@ import { logRow, type NewId } from './activity'
 import type { AppEnv } from './auth'
 import { notify } from './notifications'
 import { assertMember } from './tabs'
-import { bad, parseDue, readBody } from './tasks'
+import { assertProjectOpen, bad, parseDue, readBody } from './tasks'
 
 const ROLES = ['owner', 'person-in-charge', 'member', 'viewer']
 const manages = (role: string | null) => role === 'owner' || role === 'person-in-charge'
@@ -52,6 +52,18 @@ const memberLog = (c: Context<AppEnv>, project: { id: number; division_id: numbe
     true,
   )
 
+/** A division lead: its admin or supervisor, in a division that isn't deleted (0010). */
+async function isLead(db: D1Database, divisionId: number, me: number) {
+  const role = await db
+    .prepare(
+      `select m.role_type from division_members m join divisions d on d.id = m.division_id
+       where m.division_id = ? and m.user_id = ? and d.deleted_at is null`,
+    )
+    .bind(divisionId, me)
+    .first<string>('role_type')
+  return role === 'admin' || role === 'supervisor'
+}
+
 /** `members` of a new project: [{userId, role}], never the owner role or the creator (0023). */
 function readMembers(value: unknown, me: number) {
   if (value == null) return []
@@ -97,13 +109,7 @@ projects.post('/', async (c) => {
   if (description != null && typeof description !== 'string') throw bad('description must be a string or null')
   if (dueDate != null && !parseDue(dueDate)) throw bad('dueDate must be an ISO 8601 date')
 
-  const role = await c.env.DB.prepare(
-    `select m.role_type from division_members m join divisions d on d.id = m.division_id
-     where m.division_id = ? and m.user_id = ? and d.deleted_at is null`,
-  )
-    .bind(divisionId, me)
-    .first<string>('role_type')
-  if (role !== 'admin' && role !== 'supervisor') throw new HTTPException(403, { message: 'Only a division admin or supervisor can create a project' })
+  if (!(await isLead(c.env.DB, divisionId as number, me))) throw new HTTPException(403, { message: 'Only a division admin or supervisor can create a project' })
   const users = await activeUsers(c.env.DB, members.map((m) => m.userId))
 
   // projects.due_date is a date: keep the day the user picked, not its UTC shift.
@@ -197,7 +203,7 @@ projects.patch('/:id{[0-9]+}', async (c) => {
   const project = (await c.env.DB.prepare('select name, description, due_date, status, division_id from projects where id = ?')
     .bind(id)
     .first<{ name: string; description: string | null; due_date: string | null; status: string; division_id: number }>())!
-  if (project.status === 'cancelled') throw new HTTPException(409, { message: 'A cancelled project is read-only' })
+  await assertProjectOpen(c.env.DB, id)
 
   const next = { name: project.name, description: project.description, dueDate: project.due_date }
   if ('name' in body) {
@@ -235,6 +241,108 @@ projects.patch('/:id{[0-9]+}', async (c) => {
   return c.json({ id, ...next })
 })
 
+/** A status change by the owner alone (0029), logged as [action]. */
+async function setStatus(c: Context<AppEnv>, from: string, to: string, action: string) {
+  const { id, myRole } = await viewer(c)
+  if (myRole !== 'owner') throw new HTTPException(403, { message: 'Only the owner can do this' })
+  const project = (await projectOf(c.env.DB, id))!
+  const [{ meta }] = await c.env.DB.batch([
+    c.env.DB.prepare(`update projects set status = ?, updated_at = datetime('now') where id = ? and status ${from}`).bind(to, id),
+    logRow(c.env.DB, { actor: c.get('user'), action, subject: { type: 'project', id, label: project.name }, divisionId: project.division_id, projectId: id }, true),
+  ])
+  if (!meta.changes) throw new HTTPException(409, { message: to === 'cancelled' ? 'The project is already cancelled' : 'The project is not cancelled' })
+  return c.json({ id, status: to })
+}
+
+/**
+ * Cancel (0029): the owner only. The project turns read-only, open tasks
+ * keep their status, and it leaves Home (/tabs). Reopening is for the web.
+ */
+projects.post('/:id{[0-9]+}/cancel', (c) => setStatus(c, "!= 'cancelled'", 'cancelled', 'project.cancelled'))
+projects.post('/:id{[0-9]+}/reopen', (c) => setStatus(c, "= 'cancelled'", 'in_progress', 'project.reopened'))
+
+const COPY_MODES = ['tasks', 'team', 'assignees']
+
+/**
+ * Duplicate (0029): a division lead copies the project. The cloner owns the
+ * copy. Every task that isn't archived comes along, sub-tasks under their
+ * parent, each `waiting` with no due date and nothing attached. `team` also
+ * copies the members and their roles (the old owner as a member);
+ * `assignees` also keeps each task's assignee and reviewer who are members.
+ */
+projects.post('/:id{[0-9]+}/clone', async (c) => {
+  const { id, me } = await viewer(c)
+  const body = await readBody(c)
+  const { name, description, dueDate, copy } = body
+  if (typeof name !== 'string' || !name.trim()) throw bad('name must be a non-empty string')
+  if (description != null && typeof description !== 'string') throw bad('description must be a string or null')
+  if (dueDate != null && !parseDue(dueDate)) throw bad('dueDate must be an ISO 8601 date')
+  if (typeof copy !== 'string' || !COPY_MODES.includes(copy)) throw bad('copy must be one of ' + COPY_MODES.join(', '))
+  const source = (await projectOf(c.env.DB, id))!
+  if (!(await isLead(c.env.DB, source.division_id, me))) throw new HTTPException(403, { message: 'Only a division admin or supervisor can duplicate a project' })
+
+  const db = c.env.DB
+  // Live tasks, each parent followed by its live sub-tasks: a sub-task's new
+  // parent is then the newest top-level task in the copy.
+  const { results: live } = await db
+    .prepare(
+      `select t.id, t.parent_id from tasks t left join tasks p on p.id = t.parent_id
+       where t.project_id = ? and t.cancelled_date is null and (t.parent_id is null or p.cancelled_date is null)
+       order by coalesce(t.parent_id, t.id), t.parent_id is not null, t.id`,
+    )
+    .bind(id)
+    .all<{ id: number; parent_id: number | null }>()
+  const kept = (column: string) =>
+    copy === 'assignees'
+      ? `case when exists (select 1 from project_members m where m.project_id = ${JUST_CREATED.sql} and m.user_id = src.${column}) then src.${column} end`
+      : 'null'
+  const copyTask = (t: { id: number; parent_id: number | null }) =>
+    db
+      .prepare(
+        `insert into tasks (code, division_id, project_id, parent_id, creator_id, assignee_id, reviewer_id, name, description, priority_level,
+           status, due_date, required_proof_type, created_at, updated_at)
+         select d.prefix || '-' || printf('%04d', 1 + coalesce(
+             (select max(cast(substr(x.code, length(d.prefix) + 2) as integer)) from tasks x where substr(x.code, 1, length(d.prefix) + 1) = d.prefix || '-'), 0)),
+           src.division_id, ${JUST_CREATED.sql},
+           ${t.parent_id === null ? 'null' : `(select max(n.id) from tasks n where n.project_id = ${JUST_CREATED.sql} and n.parent_id is null)`},
+           ?2, ${kept('assignee_id')}, ${kept('reviewer_id')}, src.name, src.description, src.priority_level,
+           'waiting', null, src.required_proof_type, datetime('now'), datetime('now')
+         from tasks src join divisions d on d.id = src.division_id where src.id = ?1`,
+      )
+      .bind(t.id, me)
+
+  const [project] = await db.batch<{ id: number; name: string }>([
+    db.prepare(
+      `insert into projects (name, description, due_date, creator_id, division_id, status, created_at, updated_at)
+       values (?, ?, ?, ?, ?, 'planning', datetime('now'), datetime('now')) returning id, name`,
+    ).bind(name.trim(), description?.toString().trim() || null, dueDate == null ? null : (dueDate as string).slice(0, 10), me, source.division_id),
+    db.prepare(
+      `insert into project_members (project_id, user_id, role, invited_by, created_at, updated_at)
+       values (${JUST_CREATED.sql}, ?, 'owner', null, datetime('now'), datetime('now'))`,
+    ).bind(me),
+    ...(copy === 'tasks'
+      ? []
+      : [
+          db.prepare(
+            `insert into project_members (project_id, user_id, role, invited_by, created_at, updated_at)
+             select ${JUST_CREATED.sql}, user_id, case role when 'owner' then 'member' else role end, ?2, datetime('now'), datetime('now')
+             from project_members where project_id = ?1 and user_id != ?2`,
+          ).bind(id, me),
+        ]),
+    ...live.map(copyTask),
+    logRow(db, {
+      actor: c.get('user'), action: 'project.created', subject: { type: 'project', id: JUST_CREATED, label: name.trim() },
+      divisionId: source.division_id, projectId: JUST_CREATED, changes: { clonedFrom: id, copy },
+    }),
+  ])
+  const created = project.results[0]
+  if (copy !== 'tasks') {
+    const { results: team } = await db.prepare('select user_id from project_members where project_id = ? and user_id != ?').bind(created.id, me).all<{ user_id: number }>()
+    if (team.length) await notify(db, team.map((m) => m.user_id), 'project_member_added', { projectId: created.id, projectName: created.name, actorId: me })
+  }
+  return c.json({ kind: 'project', ...created, role: 'owner', divisionId: source.division_id }, 201)
+})
+
 /** An owner or person-in-charge adds someone directly; there is no invitation step (decision 0010). */
 projects.post('/:id{[0-9]+}/members', async (c) => {
   const { id, me, myRole } = await viewer(c)
@@ -242,6 +350,7 @@ projects.post('/:id{[0-9]+}/members', async (c) => {
   if (!Number.isInteger(body.userId)) throw bad('userId must be a user id')
   const role = 'role' in body ? readRole(body.role) : 'member'
   if (!manages(myRole)) throw new HTTPException(403, { message: 'Only an owner or person-in-charge can add members' })
+  await assertProjectOpen(c.env.DB, id)
   if (role === 'owner') throw myRole === 'owner' ? ownerByHandover() : ownersOnly()
 
   const user = await c.env.DB.prepare('select id, name, is_active from users where id = ?').bind(body.userId).first<{ id: number; name: string; is_active: number }>()
@@ -266,6 +375,7 @@ projects.patch('/:id{[0-9]+}/members/:userId{[0-9]+}', async (c) => {
   const userId = Number(c.req.param('userId'))
   const role = readRole((await readBody(c)).role)
   if (!manages(myRole)) throw new HTTPException(403, { message: 'Only an owner or person-in-charge can change roles' })
+  await assertProjectOpen(c.env.DB, id)
   const current = await roleIn(c.env.DB, id, userId)
   if (current === null) throw notMember()
   if ((role === 'owner' || current === 'owner') && myRole !== 'owner') throw ownersOnly()
@@ -306,6 +416,7 @@ projects.delete('/:id{[0-9]+}/members/:userId{[0-9]+}', async (c) => {
   const userId = Number(c.req.param('userId'))
   const self = userId === me
   if (!self && !manages(myRole)) throw new HTTPException(403, { message: 'Only an owner or person-in-charge can remove members' })
+  await assertProjectOpen(c.env.DB, id)
   const current = self ? myRole : await roleIn(c.env.DB, id, userId)
   if (current === null) throw notMember()
   if (!self && current === 'owner' && myRole !== 'owner') throw ownersOnly()
