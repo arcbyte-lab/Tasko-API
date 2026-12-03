@@ -55,6 +55,12 @@ describe('seed/variants.json', () => {
     expect(values('personalTasks', 'status')).toEqual(new Set(['todo', 'in_progress', 'done']))
   })
 
+  it('puts each user in exactly one division (0039)', () => {
+    for (const u of v.users) {
+      expect(v.divisionMembers.filter((m) => m.user === u.id).length, u.id).toBe(1)
+    }
+  })
+
   it('gives each project exactly one owner (0023)', () => {
     for (const p of v.projects) {
       const owners = v.projectMembers.filter((m) => m.project === p.id && m.role === 'owner')
