@@ -143,6 +143,98 @@ projects.post('/', async (c) => {
   return c.json({ kind: 'project', ...created, role: 'owner', divisionId }, 201)
 })
 
+/**
+ * Info (v2-A13): the project, who runs it, and how far along it is. The
+ * counts are of top-level tasks that aren't archived; sub-tasks don't count,
+ * as on Home (owner, 2026-12-03).
+ */
+projects.get('/:id{[0-9]+}', async (c) => {
+  const { id } = await viewer(c)
+  const db = c.env.DB
+  const p = (await db
+    .prepare(
+      `select p.id, p.name, p.status, p.description, p.due_date, d.id division_id, d.name division_name,
+         (select count(*) from project_members where project_id = p.id) members
+       from projects p join divisions d on d.id = p.division_id where p.id = ?`,
+    )
+    .bind(id)
+    .first<{ id: number; name: string; status: string; description: string | null; due_date: string | null; division_id: number; division_name: string; members: number }>())!
+  // The first PIC to join, if there are several.
+  const person = (role: string) =>
+    db
+      .prepare('select u.id, u.name from project_members m join users u on u.id = m.user_id where m.project_id = ? and m.role = ? order by m.id limit 1')
+      .bind(id, role)
+      .first<{ id: number; name: string }>()
+  const { results } = await db
+    .prepare('select status, count(*) n from tasks where project_id = ? and parent_id is null and cancelled_date is null group by status')
+    .bind(id)
+    .all<{ status: string; n: number }>()
+  const counts = { waiting: 0, in_progress: 0, review: 0, done: 0 } as Record<string, number>
+  for (const r of results) counts[r.status] = r.n
+  return c.json({
+    id: p.id,
+    name: p.name,
+    status: p.status,
+    description: p.description,
+    dueDate: p.due_date,
+    division: { id: p.division_id, name: p.division_name },
+    owner: await person('owner'),
+    personInCharge: await person('person-in-charge'),
+    memberCount: p.members,
+    counts,
+  })
+})
+
+/**
+ * Edit project (v2-A13): the name, description and due date. The owner and
+ * a PIC may, as they run the team (owner, 2026-12-03); a cancelled project
+ * is read-only (0029).
+ */
+projects.patch('/:id{[0-9]+}', async (c) => {
+  const { id, myRole } = await viewer(c)
+  const body = await readBody(c)
+  if (!manages(myRole)) throw new HTTPException(403, { message: 'Only the owner or a person-in-charge can edit the project' })
+  const project = (await c.env.DB.prepare('select name, description, due_date, status, division_id from projects where id = ?')
+    .bind(id)
+    .first<{ name: string; description: string | null; due_date: string | null; status: string; division_id: number }>())!
+  if (project.status === 'cancelled') throw new HTTPException(409, { message: 'A cancelled project is read-only' })
+
+  const next = { name: project.name, description: project.description, dueDate: project.due_date }
+  if ('name' in body) {
+    if (typeof body.name !== 'string' || !body.name.trim()) throw bad('name must be a non-empty string')
+    next.name = body.name.trim()
+  }
+  if ('description' in body) {
+    if (body.description !== null && typeof body.description !== 'string') throw bad('description must be a string or null')
+    next.description = (body.description as string | null)?.trim() || null
+  }
+  if ('dueDate' in body) {
+    if (body.dueDate !== null && !parseDue(body.dueDate)) throw bad('dueDate must be an ISO 8601 date or null')
+    // projects.due_date is a date: keep the day picked, not its UTC shift.
+    next.dueDate = body.dueDate === null ? null : (body.dueDate as string).slice(0, 10)
+  }
+  const changes = Object.fromEntries(
+    (['name', 'description', 'dueDate'] as const)
+      .filter((k) => next[k] !== (k === 'dueDate' ? project.due_date : project[k]))
+      .map((k) => [k, [k === 'dueDate' ? project.due_date : project[k], next[k]]]),
+  )
+  if (Object.keys(changes).length) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("update projects set name = ?, description = ?, due_date = ?, updated_at = datetime('now') where id = ?").bind(
+        next.name,
+        next.description,
+        next.dueDate,
+        id,
+      ),
+      logRow(c.env.DB, {
+        actor: c.get('user'), action: 'project.updated', subject: { type: 'project', id, label: next.name },
+        divisionId: project.division_id, projectId: id, changes,
+      }),
+    ])
+  }
+  return c.json({ id, ...next })
+})
+
 /** An owner or person-in-charge adds someone directly; there is no invitation step (decision 0010). */
 projects.post('/:id{[0-9]+}/members', async (c) => {
   const { id, me, myRole } = await viewer(c)
