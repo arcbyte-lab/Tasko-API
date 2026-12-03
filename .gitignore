@@ -36,3 +36,6 @@ lerna-debug.log*
 # real users: never commit (scripts/users-sql.ts)
 users.json
 users.sql
+
+# generated from seed/variants.json (scripts/variants-sql.ts)
+seed/variants.sql

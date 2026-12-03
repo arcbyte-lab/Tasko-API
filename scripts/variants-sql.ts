@@ -1,0 +1,127 @@
+/**
+ * v2-A5: turns seed/variants.json into the SQL that fills a database, and into
+ * the fixture the app's fake reads (Tasko-Flutter fixtures/variants.json).
+ * Both use the same integer ids, so the app and staging agree on every id.
+ *
+ *   bun scripts/variants-sql.ts                       # writes seed/variants.sql
+ *   bun scripts/variants-sql.ts ../Tasko-Flutter      # also writes the app's fixture
+ *   bun run seed:variants                             # the above, then fills the local DB
+ *
+ * Slug ids become integers in file order. "Days from today" become dates in the
+ * team's day (UTC+7), as seed.sql does. Every user's password is "password".
+ * Filling staging (--remote) wipes it: only when the owner says go.
+ */
+
+type Row = { id: string; why: string; [k: string]: unknown }
+export type Variants = { about: string } & Record<string, Row[]>
+
+/** Mira's hash in seed.sql: the password "password". Test data only. */
+const PASSWORD = 'pbkdf2_sha256$100000$aYcZ4HbhItQTTOEf14sASQ==$6YMHsCe+OdE3SEMDxafk9UPvpgBl6B4hkcKWIFgoEXA='
+
+/** Which field points at which list. */
+const REFS: Record<string, Record<string, string>> = {
+  divisionMembers: { user: 'users', division: 'divisions' },
+  projects: { division: 'divisions', creator: 'users' },
+  projectMembers: { user: 'users', project: 'projects' },
+  tasks: { division: 'divisions', project: 'projects', creator: 'users', assignee: 'users', reviewer: 'users' },
+  personalTasks: { owner: 'users' },
+}
+
+const q = (v: unknown) => (v === undefined || v === null ? 'null' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`)
+/** Midnight of the team's day, N days from today, stored as UTC. */
+const day = (n: unknown) => (n === undefined ? 'null' : `datetime('now', '+7 hours', 'start of day', '-7 hours', '${Number(n) >= 0 ? '+' : ''}${n} days')`)
+const date = (n: unknown) => (n === undefined ? 'null' : `date('now', '+7 hours', '${Number(n) >= 0 ? '+' : ''}${n} days')`)
+const ago = (n: unknown) => (n === undefined ? "datetime('now')" : `datetime('now', '-${n} days')`)
+const NOW = "datetime('now')"
+
+/** The statements that empty the tables and fill them, and the fixture for the app. */
+export function variantsSql(v: Variants) {
+  const idOf: Record<string, Map<string, number>> = {}
+  for (const [kind, rows] of Object.entries(v)) {
+    if (Array.isArray(rows)) idOf[kind] = new Map(rows.map((r, i) => [r.id, i + 1]))
+  }
+  const ref = (kind: string, field: string, slug: unknown) => {
+    if (slug === undefined) return undefined
+    const id = idOf[REFS[kind][field]].get(slug as string)
+    if (id === undefined) throw new Error(`${kind}: ${field} "${slug}" is not in variants.json`)
+    return id
+  }
+
+  // Codes: the division's prefix and a counter per division.
+  const counters = new Map<string, number>()
+  const codeOf = new Map<string, string>()
+  for (const t of v.tasks) {
+    const prefix = v.divisions.find((d) => d.id === t.division)!.prefix as string
+    const n = (counters.get(prefix) ?? 0) + 1
+    counters.set(prefix, n)
+    codeOf.set(t.id, `${prefix}-${String(n).padStart(4, '0')}`)
+  }
+
+  const statements = [
+    // Children before parents, as seed.sql does.
+    ...['notifications', 'discussion_reads', 'activity_logs', 'task_deadline_requests', 'attachments', 'proofs', 'comments', 'task_reviews', 'tasks', 'recurring_tasks', 'personal_tasks', 'personal_access_tokens', 'project_members', 'projects', 'division_members', 'divisions', 'users', 'sqlite_sequence'].map(
+      (t) => `delete from ${t};`,
+    ),
+    ...v.users.map(
+      (u, i) =>
+        `insert into users (id, name, email, password, must_change_password, created_at, updated_at) values (${i + 1}, ${q(u.name)}, ${q(u.email)}, ${q(PASSWORD)}, ${u.mustChangePassword ? 1 : 0}, ${NOW}, ${NOW});`,
+    ),
+    ...v.divisions.map(
+      (d, i) => `insert into divisions (id, prefix, name, slug, created_at, updated_at) values (${i + 1}, ${q(d.prefix)}, ${q(d.name)}, ${q(d.name)}, ${NOW}, ${NOW});`,
+    ),
+    ...v.divisionMembers.map(
+      (m, i) =>
+        `insert into division_members (id, user_id, division_id, role_type, created_at, updated_at) values (${i + 1}, ${ref('divisionMembers', 'user', m.user)}, ${ref('divisionMembers', 'division', m.division)}, ${q(m.role)}, ${ago(m.joinedDaysAgo)}, ${NOW});`,
+    ),
+    ...v.projects.map(
+      (p, i) =>
+        `insert into projects (id, name, division_id, creator_id, status, due_date, created_at, updated_at) values (${i + 1}, ${q(p.name)}, ${ref('projects', 'division', p.division)}, ${ref('projects', 'creator', p.creator)}, ${q(p.status)}, ${date(p.dueInDays)}, ${NOW}, ${NOW});`,
+    ),
+    ...v.projectMembers.map(
+      (m, i) =>
+        `insert into project_members (id, project_id, user_id, role, created_at, updated_at) values (${i + 1}, ${ref('projectMembers', 'project', m.project)}, ${ref('projectMembers', 'user', m.user)}, ${q(m.role)}, ${NOW}, ${NOW});`,
+    ),
+    ...v.tasks.map(
+      (t, i) =>
+        `insert into tasks (id, code, division_id, project_id, creator_id, assignee_id, reviewer_id, name, description, priority_level, status, due_date, completed_date, review_date, required_proof_type, created_at, updated_at) values (${i + 1}, ${q(codeOf.get(t.id))}, ${q(ref('tasks', 'division', t.division))}, ${q(ref('tasks', 'project', t.project))}, ${q(ref('tasks', 'creator', t.creator))}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(ref('tasks', 'reviewer', t.reviewer))}, ${q(t.name)}, ${q(t.description)}, ${q(t.priority ?? 2)}, ${q(t.status)}, ${day(t.dueInDays)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${t.status === 'review' ? NOW : 'null'}, ${q(t.proofRule)}, ${NOW}, ${NOW});`,
+    ),
+    // A task in review was sent with its proof (0004): one by its assignee.
+    ...v.tasks.flatMap((t, i) => {
+      if (t.status !== 'review' || !t.proofRule) return []
+      const key = t.proofRule === 'link' ? null : `proofs/${i + 1}/proof.${t.proofRule === 'image' ? 'png' : 'pdf'}`
+      const file = key ?? `https://example.com/proof/${i + 1}`
+      return [
+        `insert into proofs (task_id, user_id, file, kind, file_key, created_at, updated_at) values (${i + 1}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(file)}, ${q(t.proofRule)}, ${q(key)}, datetime('now', '-1 hours'), datetime('now', '-1 hours'));`,
+      ]
+    }),
+    ...v.personalTasks.map(
+      (t, i) =>
+        `insert into personal_tasks (id, user_id, title, note, status, priority_level, due_date, completed_at, created_at, updated_at) values (${i + 1}, ${ref('personalTasks', 'owner', t.owner)}, ${q(t.title)}, ${q(t.note)}, ${q(t.status)}, ${q(t.priority ?? 2)}, ${day(t.dueInDays)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${NOW}, ${NOW});`,
+    ),
+  ]
+
+  // The same cases with integer ids; `slug` keeps the readable name for tests.
+  const fixture: Record<string, unknown> = { about: v.about }
+  for (const [kind, rows] of Object.entries(v)) {
+    if (!Array.isArray(rows)) continue
+    fixture[kind] = rows.map((r, i) => {
+      const out: Record<string, unknown> = { ...r, id: i + 1, slug: r.id }
+      for (const field of Object.keys(REFS[kind] ?? {})) if (r[field] !== undefined) out[field] = ref(kind, field, r[field])
+      if (kind === 'tasks') out.code = codeOf.get(r.id)
+      return out
+    })
+  }
+  return { statements, fixture }
+}
+
+if (import.meta.main) {
+  const v = JSON.parse(await Bun.file('seed/variants.json').text()) as Variants
+  const { statements, fixture } = variantsSql(v)
+  await Bun.write('seed/variants.sql', `-- Generated by scripts/variants-sql.ts from seed/variants.json. Do not edit.\n${statements.join('\n')}\n`)
+  console.error(`seed/variants.sql: ${statements.length} statements`)
+  const app = process.argv[2]
+  if (app) {
+    await Bun.write(`${app}/fixtures/variants.json`, `${JSON.stringify(fixture, null, 2)}\n`)
+    console.error(`${app}/fixtures/variants.json written`)
+  }
+}
