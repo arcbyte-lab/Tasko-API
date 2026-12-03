@@ -55,11 +55,18 @@ it('a project tab holds its top-level tasks', async () => {
 
 it('lists members with the viewer first; private has none', async () => {
   const members = await json('/tabs/project/2/members', await login('budi@arcbyte.dev'))
-  expect(members[0]).toEqual({ user: { id: 3, name: 'Budi' }, role: 'member' })
+  expect(members[0]).toEqual({ user: { id: 3, name: 'Budi' }, role: 'member', division: 'tech' })
   expect(members.map((m: any) => m.user.id)).toEqual([3, 1, 2, 4, 5, 6, 7])
   expect(members[1].role).toBe('owner')
-  expect((await json('/tabs/division/1/members'))[1]).toEqual({ user: { id: 2, name: 'Ana' }, role: 'admin' })
+  expect((await json('/tabs/division/1/members'))[1]).toEqual({ user: { id: 2, name: 'Ana' }, role: 'admin', division: 'tech' })
   expect(await json('/tabs/private/0/members')).toEqual([])
+})
+
+it("sends each member's own division, or null for someone in none (v2-B18)", async () => {
+  await env.DB.prepare('delete from division_members where user_id = 5').run()
+  const members = await json('/tabs/project/2/members', await login('budi@arcbyte.dev'))
+  expect(members.find((m: any) => m.user.id === 2).division).toBe('tech')
+  expect(members.find((m: any) => m.user.id === 5).division).toBeNull()
 })
 
 it('returns 403 for a division or project the viewer is not in', async () => {

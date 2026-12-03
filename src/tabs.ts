@@ -116,15 +116,19 @@ tabs.get('/:kind{private|division|project}/:id{[0-9]+}/tasks', async (c) => {
 })
 
 /** Who a task in the tab can be assigned to: its active members, [viewer] first. */
+/** A member's own division, shown under their name in the team sheet (v2-B18); one per user (0039). */
+const DIVISION = `(select d.name from division_members dm join divisions d on d.id = dm.division_id
+  where dm.user_id = u.id and d.deleted_at is null order by dm.id limit 1) division`
+
 export async function membersOf(db: D1Database, kind: 'division' | 'project', id: number, viewer: number) {
   const sql =
     kind === 'division'
-      ? 'select u.id, u.name, m.role_type role from division_members m join users u on u.id = m.user_id where m.division_id = ?1 and u.is_active = 1'
-      : 'select u.id, u.name, m.role from project_members m join users u on u.id = m.user_id where m.project_id = ?1 and u.is_active = 1'
+      ? `select u.id, u.name, m.role_type role, ${DIVISION} from division_members m join users u on u.id = m.user_id where m.division_id = ?1 and u.is_active = 1`
+      : `select u.id, u.name, m.role, ${DIVISION} from project_members m join users u on u.id = m.user_id where m.project_id = ?1 and u.is_active = 1`
   const { results } = await db.prepare(`${sql} order by u.id != ?2, u.id`)
     .bind(id, viewer)
-    .all<{ id: number; name: string; role: string }>()
-  return results.map((m) => ({ user: { id: m.id, name: m.name }, role: m.role }))
+    .all<{ id: number; name: string; role: string; division: string | null }>()
+  return results.map((m) => ({ user: { id: m.id, name: m.name }, role: m.role, division: m.division }))
 }
 
 tabs.get('/:kind{private|division|project}/:id{[0-9]+}/members', async (c) => {
