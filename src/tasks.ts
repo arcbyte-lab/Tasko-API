@@ -163,12 +163,14 @@ export async function teamTask(c: Context<AppEnv>) {
 
 /**
  * [teamTask] for a change: 409 once the task is archived, which sets
- * `cancelled_date` (arcbyte decision 0019). Reads still work, for log rows.
+ * `cancelled_date` (arcbyte decision 0019), or once its project is cancelled
+ * (0029: read-only). Reads still work, for log rows.
  */
 // ponytail: only the task itself is checked; a sub-task of an archived task can still change.
 async function liveTask(c: Context<AppEnv>) {
   const task = await teamTask(c)
   if (task.cancelled_date) throw new HTTPException(409, { message: 'This task is archived' })
+  await assertProjectOpen(c.env.DB, task.project_id)
   return task
 }
 
@@ -360,6 +362,7 @@ tasks.post('/tabs/:kind{private|division|project}/:id{[0-9]+}/tasks', async (c) 
   const id = Number(c.req.param('id'))
   const me = c.get('user').id
   await assertMember(c.env.DB, kind, id, me)
+  if (kind === 'project') await assertProjectOpen(c.env.DB, id)
   const f = await readFields(c, ['name', 'priority'])
   if (f.repeat != null) assertCanRepeat(kind, null, f.dueDate)
   if (f.repeat != null) await assertLead(c.env.DB, id, me)
@@ -455,9 +458,9 @@ async function assertParentEditor(db: D1Database, parent: TeamTask & { creator_i
   }
 }
 
-/** 409 on a cancelled project's task (decision 0029). A23 puts this on every task and project write. */
-async function assertProjectOpen(db: D1Database, task: TeamTask) {
-  if (task.project_id !== null && (await db.prepare('select status from projects where id = ?').bind(task.project_id).first('status')) === 'cancelled') {
+/** 409 on a cancelled project's task (decision 0029). Every task write reaches it through [liveTask]. */
+export async function assertProjectOpen(db: D1Database, projectId: number | null) {
+  if (projectId !== null && (await db.prepare('select status from projects where id = ?').bind(projectId).first('status')) === 'cancelled') {
     throw new HTTPException(409, { message: 'This project is cancelled' })
   }
 }
@@ -496,7 +499,6 @@ tasks.post('/tasks/:id{[0-9]+}/subtasks', async (c) => {
   const parent = await liveTask(c)
   await assertTopLevel(c.env.DB, 'tasks', c.req.param('id'))
   await assertParentEditor(c.env.DB, parent, c.get('user').id)
-  await assertProjectOpen(c.env.DB, parent)
   const { name, ...f } = await readFields(c, ['name'])
   const tab = tabOf(parent)
   // An assignee picked in the add row (frame `… ! sub-task ! add`); else the parent's, if still assignable.
@@ -542,7 +544,6 @@ tasks.patch('/tasks/:id{[0-9]+}/subtasks/:subId{[0-9]+}', async (c) => {
   const me = c.get('user').id
   const parent = await liveTask(c)
   await assertParentEditor(c.env.DB, parent, me)
-  await assertProjectOpen(c.env.DB, parent)
   const sub = await subtaskOf(c)
   const body = await readFields(c, [])
   const f: Fields = {}
@@ -580,7 +581,6 @@ tasks.patch('/tasks/:id{[0-9]+}/subtasks/:subId{[0-9]+}', async (c) => {
 tasks.delete('/tasks/:id{[0-9]+}/subtasks/:subId{[0-9]+}', async (c) => {
   const parent = await liveTask(c)
   await assertParentEditor(c.env.DB, parent, c.get('user').id)
-  await assertProjectOpen(c.env.DB, parent)
   const sub = await subtaskOf(c)
   await c.env.DB.batch([
     c.env.DB.prepare("update tasks set cancelled_date = datetime('now'), updated_at = datetime('now') where id = ?").bind(sub.id),
@@ -636,7 +636,6 @@ tasks.patch('/tasks/:id{[0-9]+}/status', async (c) => {
       throw new HTTPException(403, { message: 'Only the assignee can change this task' })
     }
   }
-  if (task.parent_id !== null) await assertProjectOpen(c.env.DB, task)
 
   const also = teamMove(task.status, to, task.required_proof_type !== null)
   if (also === null) throw notAllowed(task.status, to)
@@ -795,6 +794,7 @@ tasks.get('/personal-tasks/:id{[0-9]+}/detail', async (c) => {
 /** Archiving sets `cancelled_date` (arcbyte decision 0019); the tab lists then leave the task out. */
 tasks.post('/tasks/:id{[0-9]+}/archive', async (c) => {
   const task = await teamTask(c)
+  await assertProjectOpen(c.env.DB, task.project_id)
   if (task.creator_id !== c.get('user').id) throw new HTTPException(403, { message: 'Only the creator can archive this task' })
   const log = logRow(
     c.env.DB,
