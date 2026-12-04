@@ -412,6 +412,13 @@ tasks.patch('/tasks/:id{[0-9]+}', async (c) => {
   const lead = task.creator_id === me || (await isReviewer(c.env.DB, task, me))
   if (!lead && task.assignee_id !== me) throw new HTTPException(403, { message: 'Only the assignee, the creator or a reviewer can edit this task' })
   const f = await readFields(c, [])
+  const body = await readBody(c)
+  // The app sends the rule with every edit, so only a change needs a reviewer (0040), and not mid-review.
+  const proofRule = 'proofRule' in body ? readProofRule(body.proofRule) : task.required_proof_type
+  if (proofRule !== task.required_proof_type) {
+    if (!lead) throw new HTTPException(403, { message: 'Only the creator or a reviewer can change the proof rule' })
+    if (task.status === 'review') throw new HTTPException(409, { message: 'The proof rule cannot change while the task is in review' })
+  }
   if (!lead && 'assigneeId' in f && f.assigneeId !== task.assignee_id) {
     throw new HTTPException(403, { message: 'Only the creator or a reviewer can reassign this task' })
   }
@@ -427,6 +434,10 @@ tasks.patch('/tasks/:id{[0-9]+}', async (c) => {
   // The app sends the rule with every edit, so only a change needs a lead.
   if ('repeat' in f && f.repeat !== task.repeat) await assertLead(c.env.DB, task.division_id, me)
   const set = setClause(f, false)
+  if (proofRule !== task.required_proof_type) {
+    set.sql += ', required_proof_type = ?'
+    set.values.push(proofRule)
+  }
   // Turning a rule on starts a series, or continues the one it was stopped in.
   if (f.repeat != null) set.sql += ', series_id = coalesce(series_id, id), repeat_ended = null'
   // Stopping ends the repeat; its last rule is kept for the repeating view (decision 0013).
@@ -437,7 +448,20 @@ tasks.patch('/tasks/:id{[0-9]+}', async (c) => {
     `update tasks set ${set.sql} where id = ?${reassign ? ' and assignee_id is ?' : ''} returning ${TEAM_TASK_COLUMNS}`,
   ).bind(...set.values, c.req.param('id'), ...(reassign ? [task.assignee_id] : []))
   // ponytail: other fields' "before" is the read above, not the row updated; a concurrent edit can make it stale.
-  const [updated] = await c.env.DB.batch<TaskRow>([update, ...(await editLogs(c.env.DB, task, f, c.get('user')))])
+  const logs = await editLogs(c.env.DB, task, f, c.get('user'))
+  if (proofRule !== task.required_proof_type) {
+    logs.push(
+      logRow(
+        c.env.DB,
+        {
+          actor: c.get('user'), action: 'task.proof_rule_changed', subject: { type: 'task', id: task.id, label: f.name ?? task.name },
+          divisionId: task.division_id, projectId: task.project_id, changes: { proofRule: [task.required_proof_type, proofRule] },
+        },
+        true,
+      ),
+    )
+  }
+  const [updated] = await c.env.DB.batch<TaskRow>([update, ...logs])
   const row = updated.results[0]
   if (!row) throw changedMeanwhile()
   if (row.assignee_id !== null && row.assignee_id !== task.assignee_id) {
@@ -740,7 +764,7 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
   const task = await teamTask(c)
   const tab = tabOf(task)
   const repeatable = tab.kind === 'division' && task.parent_id === null
-  const [tabRow, subtasks, comments, assignee, reviewer, proofs, pending, canViewLog] = await Promise.all([
+  const [tabRow, subtasks, comments, assignee, reviewer, proofs, pending, canViewLog, reviews, reviewers] = await Promise.all([
     c.env.DB.prepare(`select name from ${tab.kind === 'project' ? 'projects' : 'divisions'} where id = ?`).bind(tab.id).first<string>('name'),
     c.env.DB.prepare(`select ${TEAM_TASK_COLUMNS} from tasks where parent_id = ? and cancelled_date is null order by created_at, id`)
       .bind(c.req.param('id'))
@@ -755,17 +779,40 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
     // Only the review, extension and repeat flags read it, so skip the query when none can be true.
     task.status === 'review' || task.assignee_id === me || repeatable ? isReviewer(c.env.DB, task, me) : false,
     c.env.DB.prepare(
-      `select p.file url, u.id, u.name, p.created_at from proofs p join users u on u.id = p.user_id
+      `select p.file url, p.kind, p.original_name file_name, p.size, u.id, u.name, p.created_at from proofs p join users u on u.id = p.user_id
        where p.task_id = ? order by p.created_at desc, p.id desc`,
     )
       .bind(c.req.param('id'))
-      .all<{ url: string; id: number; name: string; created_at: string }>(),
+      .all<{ url: string; kind: string; file_name: string | null; size: number | null; id: number; name: string; created_at: string }>(),
     c.env.DB.prepare("select requested_due_date from task_deadline_requests where task_id = ? and status = 'pending'")
       .bind(c.req.param('id'))
       .first<string>('requested_due_date'),
     opensLog(c.env.DB, tab, me),
+    c.env.DB.prepare(
+      `select r.decision, r.reason, r.created_at, u.id, u.name from task_reviews r join users u on u.id = r.reviewer_id
+       where r.task_id = ? order by r.created_at, r.id`,
+    )
+      .bind(c.req.param('id'))
+      .all<{ decision: string; reason: string | null; created_at: string; id: number; name: string }>(),
+    reviewersOf(c.env.DB, task),
   ])
-  const proofList = proofs.results.map((p) => ({ url: p.url, author: { id: p.id, name: p.name }, createdAt: iso(p.created_at) }))
+  const reviewerNames = reviewers.length
+    ? await c.env.DB.prepare(`select id, name from users where id in (${reviewers.map(() => '?').join(', ')}) order by name`)
+        .bind(...reviewers)
+        .all<{ id: number; name: string }>()
+    : { results: [] }
+  // A submission's review is the first decision after it and before the next one; none yet is pending.
+  const proofList = proofs.results.map((p, i) => {
+    const next = proofs.results[i - 1]?.created_at
+    const r = reviews.results.find((r) => r.created_at >= p.created_at && (next === undefined || r.created_at < next))
+    return {
+      url: p.url, kind: p.kind, fileName: p.file_name, size: p.size,
+      author: { id: p.id, name: p.name }, createdAt: iso(p.created_at),
+      review: r
+        ? { state: r.decision === 'approved' ? 'approved' : 'declined', note: r.reason, by: { id: r.id, name: r.name }, at: iso(r.created_at) }
+        : { state: 'pending', note: null, by: null, at: null },
+    }
+  })
   return c.json({
     tab: { kind: tab.kind, id: tab.id, name: tabRow },
     subtasks: subtasks.results.map(toTask),
@@ -774,6 +821,8 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
     // Every proof, newest first: an earlier one stays in the table after a rejection. `proof` is the newest.
     proof: proofList[0] ?? null,
     proofs: proofList,
+    // Who may decide it (0040), by name: the reviewer chip.
+    reviewers: reviewerNames.results,
     // The date an assignee asked for and nobody has decided on yet, or null.
     pendingExtension: iso(pending),
     canReview: task.status === 'review' && reviewer,
