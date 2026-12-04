@@ -11,6 +11,8 @@
  * team's day (UTC+7), as seed.sql does. Every user's password is "password".
  * A task's `parent` makes it a sub-task (list the parent first); its
  * `archivedDaysAgo` archives it, as `cancelled_date` does (0019).
+ * A task in review gets one proof by its assignee, unless `proofs` lists its
+ * submissions (F5); `reviews`, `extensionRequests` and `comments` are as sent.
  * Filling staging (--remote) wipes it: only when the owner says go.
  */
 
@@ -28,6 +30,10 @@ const REFS: Record<string, Record<string, string>> = {
   tasks: { division: 'divisions', project: 'projects', creator: 'users', assignee: 'users', parent: 'tasks' },
   personalTasks: { owner: 'users' },
   notifications: { user: 'users', actor: 'users', task: 'tasks', project: 'projects' },
+  proofs: { task: 'tasks', user: 'users' },
+  reviews: { task: 'tasks', reviewer: 'users' },
+  extensionRequests: { task: 'tasks', requester: 'users' },
+  comments: { task: 'tasks', user: 'users' },
 }
 
 const q = (v: unknown) => (v === undefined || v === null ? 'null' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`)
@@ -36,6 +42,7 @@ const day = (n: unknown) => (n === undefined ? 'null' : `datetime('now', '+7 hou
 const date = (n: unknown) => (n === undefined ? 'null' : `date('now', '+7 hours', '${Number(n) >= 0 ? '+' : ''}${n} days')`)
 const ago = (n: unknown) => (n === undefined ? "datetime('now')" : `datetime('now', '-${n} days')`)
 const NOW = "datetime('now')"
+const hoursAgo = (n: unknown) => `datetime('now', '-${Number(n ?? 0)} hours')`
 
 /** The statements that empty the tables and fill them, and the fixture for the app. */
 export function variantsSql(v: Variants) {
@@ -88,15 +95,30 @@ export function variantsSql(v: Variants) {
       (t, i) =>
         `insert into tasks (id, code, parent_id, division_id, project_id, creator_id, assignee_id, name, description, priority_level, status, due_date, completed_date, review_date, required_proof_type, cancelled_date, created_at, updated_at) values (${i + 1}, ${q(codeOf.get(t.id))}, ${q(ref('tasks', 'parent', t.parent))}, ${q(ref('tasks', 'division', t.division))}, ${q(ref('tasks', 'project', t.project))}, ${q(ref('tasks', 'creator', t.creator))}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(t.name)}, ${q(t.description)}, ${q(t.priority ?? 2)}, ${q(t.status)}, ${day(t.dueInDays)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${t.status === 'review' ? NOW : 'null'}, ${q(t.proofRule)}, ${t.archivedDaysAgo === undefined ? 'null' : ago(t.archivedDaysAgo)}, ${NOW}, ${NOW});`,
     ),
-    // A task in review was sent with its proof (0004): one by its assignee.
+    // A task in review was sent with its proof (0004): one by its assignee,
+    // unless `proofs` lists its submissions.
     ...v.tasks.flatMap((t, i) => {
-      if (t.status !== 'review' || !t.proofRule) return []
-      const key = t.proofRule === 'link' ? null : `proofs/${i + 1}/proof.${t.proofRule === 'image' ? 'png' : 'pdf'}`
-      const file = key ?? `https://example.com/proof/${i + 1}`
-      return [
-        `insert into proofs (task_id, user_id, file, kind, file_key, created_at, updated_at) values (${i + 1}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(file)}, ${q(t.proofRule)}, ${q(key)}, datetime('now', '-1 hours'), datetime('now', '-1 hours'));`,
-      ]
+      const listed = (v.proofs ?? []).filter((p) => p.task === t.id)
+      if (!listed.length && (t.status !== 'review' || !t.proofRule)) return []
+      const sent = listed.length ? listed : [{ user: t.assignee, hoursAgo: 1 }]
+      return sent.map((p, n) => {
+        const key = t.proofRule === 'link' ? null : `proofs/${i + 1}/proof-${n + 1}.${t.proofRule === 'image' ? 'png' : 'pdf'}`
+        const file = key ?? `https://example.com/proof/${i + 1}/${n + 1}`
+        return `insert into proofs (task_id, user_id, file, kind, file_key, created_at, updated_at) values (${i + 1}, ${q(ref('tasks', 'assignee', p.user))}, ${q(file)}, ${q(t.proofRule ?? 'link')}, ${q(key)}, ${hoursAgo(p.hoursAgo)}, ${hoursAgo(p.hoursAgo)});`
+      })
     }),
+    ...(v.reviews ?? []).map(
+      (r) =>
+        `insert into task_reviews (task_id, reviewer_id, decision, reason, created_at, updated_at) values (${ref('reviews', 'task', r.task)}, ${ref('reviews', 'reviewer', r.reviewer)}, ${q(r.decision)}, ${q(r.reason)}, ${hoursAgo(r.hoursAgo)}, ${hoursAgo(r.hoursAgo)});`,
+    ),
+    ...(v.extensionRequests ?? []).map((x) => {
+      const t = v.tasks.find((t) => t.id === x.task)!
+      return `insert into task_deadline_requests (task_id, requester_id, current_due_date, requested_due_date, reason, status, created_at, updated_at) values (${ref('extensionRequests', 'task', x.task)}, ${ref('extensionRequests', 'requester', x.requester)}, ${day(t.dueInDays)}, ${day(x.dueInDays)}, ${q(x.reason)}, 'pending', ${hoursAgo(x.hoursAgo)}, ${hoursAgo(x.hoursAgo)});`
+    }),
+    ...(v.comments ?? []).map(
+      (m) =>
+        `insert into comments (task_id, user_id, comment, created_at, updated_at) values (${ref('comments', 'task', m.task)}, ${ref('comments', 'user', m.user)}, ${q(m.body)}, ${hoursAgo(m.hoursAgo)}, ${hoursAgo(m.hoursAgo)});`,
+    ),
     // Mira's bell (0038): `data` as notify() writes it, so GET /notifications
     // words it and finds its target. Their ids are the slugs, in SQL and export.
     ...(v.notifications ?? []).map((n) => {
