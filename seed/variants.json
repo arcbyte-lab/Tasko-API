@@ -140,6 +140,21 @@
   "comments": [
     { "id": "cm-1", "task": "web-resubmitted", "user": "ana", "body": "Can you add the migration notes too?", "hoursAgo": 52, "why": "F5: the task's thread, oldest first" },
     { "id": "cm-2", "task": "web-resubmitted", "user": "budi", "body": "Added them under Breaking changes.", "hoursAgo": 51, "why": "F5: a reply from the assignee" },
-    { "id": "cm-3", "task": "web-resubmitted", "user": "mira", "body": "Looks good from my side.", "hoursAgo": 1, "why": "F5: a third voice, the owner, today" }
+    { "id": "cm-3", "task": "web-resubmitted", "user": "mira", "body": "Looks good from my side.", "hoursAgo": 1, "why": "F5: a third voice, the owner, today; F6: Mira's own last word, \"You: …\"" },
+    { "id": "cm-today-1", "task": "web-today", "user": "ana", "body": "The design review moved to 3pm.", "hoursAgo": 26, "why": "F6: unread for Mira, from yesterday" },
+    { "id": "cm-today-2", "task": "web-today", "user": "ana", "body": "Can you bring the new navbar mock?", "hoursAgo": 3, "why": "F6: unread for Mira; two unread in one thread" },
+    { "id": "cm-overdue-1", "task": "web-overdue", "user": "budi", "body": "The link points at the old domain.", "hoursAgo": 80, "why": "F6: a thread over several days, its first day" },
+    { "id": "cm-overdue-2", "task": "web-overdue", "user": "mira", "body": "I'll fix it after the release.", "hoursAgo": 79, "why": "F6: Mira's reply, the same day" },
+    { "id": "cm-overdue-3", "task": "web-overdue", "user": "ana", "body": "Any news? Sign-ups dropped this week.", "hoursAgo": 5, "why": "F6: a later day, unread for Mira" },
+    { "id": "cm-long", "task": "web-long", "user": "rangga", "body": "I mapped every event in the onboarding funnel to the marketing names, except the three that fire twice on Android; those need a decision from the analytics owner before we can rename them, so I left them as they are and wrote them up in the doc.", "hoursAgo": 30, "why": "F6: a long name and a long last comment, read" },
+    { "id": "cm-division", "task": "tech-division-task", "user": "citra", "body": "The certificate expires on the 20th.", "hoursAgo": 48, "why": "F6: a division task's thread, read" },
+    { "id": "cm-cancelled", "task": "cms-frozen", "user": "ana", "body": "Stopping this: the CMS is being retired.", "hoursAgo": 120, "why": "F6: the cancelled project's thread, kept and read-only (0029)" }
+  ],
+  "reads": [
+    { "id": "rd-resubmitted", "user": "mira", "task": "web-resubmitted", "hoursAgo": 0, "why": "F6: Mira has read her own thread" },
+    { "id": "rd-overdue", "user": "mira", "task": "web-overdue", "hoursAgo": 70, "why": "F6: read up to her reply; Ana's later comment is unread" },
+    { "id": "rd-long", "user": "mira", "task": "web-long", "hoursAgo": 20, "why": "F6: read" },
+    { "id": "rd-division", "user": "mira", "task": "tech-division-task", "hoursAgo": 40, "why": "F6: read" },
+    { "id": "rd-cancelled", "user": "mira", "task": "cms-frozen", "hoursAgo": 100, "why": "F6: read" }
   ]
 }

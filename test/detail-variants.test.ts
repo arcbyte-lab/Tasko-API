@@ -54,7 +54,7 @@ describe('detail variants (v2-A16)', () => {
 
   it('exports them to the fixture with integer references', () => {
     expect(f.proofs.every((p) => p.task === idOf('web-resubmitted'))).toBe(true)
-    expect(f.comments).toHaveLength(3)
+    expect(f.comments.filter((c) => c.task === idOf('web-resubmitted'))).toHaveLength(3)
     expect(f.extensionRequests[0].task).toBe(idOf('web-extension'))
     expect(f.reviews[0].reviewer).toBe(f.users.find((u) => u.slug === 'ana')!.id)
   })
