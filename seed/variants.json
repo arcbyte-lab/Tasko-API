@@ -94,7 +94,14 @@
     { "id": "br-sub-copy", "name": "Write the hero copy", "division": "tech", "project": "brand-refresh", "creator": "ana", "parent": "br-parent", "assignee": "budi", "status": "waiting", "priority": 2, "why": "a sub-task: Info doesn't count it, as Home doesn't" },
     { "id": "br-sub-done", "name": "Set up the page template", "division": "tech", "project": "brand-refresh", "creator": "ana", "parent": "br-parent", "assignee": "budi", "status": "done", "priority": 2, "completedDaysAgo": 1, "why": "a done sub-task: Info doesn't count it; a copy starts it as waiting" },
     { "id": "br-archived", "name": "Old mascot sketches", "division": "tech", "project": "brand-refresh", "creator": "ana", "assignee": "budi", "status": "waiting", "priority": 1, "archivedDaysAgo": 6, "why": "archived: Info doesn't count it and Duplicate skips it (0029)" },
-    { "id": "br-archived-sub", "name": "Mascot colour tests", "division": "tech", "project": "brand-refresh", "creator": "ana", "parent": "br-archived", "status": "waiting", "priority": 1, "why": "a sub-task of an archived task: Duplicate skips it with its parent (0029)" }
+    { "id": "br-archived-sub", "name": "Mascot colour tests", "division": "tech", "project": "brand-refresh", "creator": "ana", "parent": "br-archived", "status": "waiting", "priority": 1, "why": "a sub-task of an archived task: Duplicate skips it with its parent (0029)" },
+    { "id": "web-resubmitted", "name": "Publish the changelog", "description": "Post the 2.0 changelog on the blog and link it from the app.", "division": "tech", "project": "tasko-web", "creator": "ana", "assignee": "budi", "proofRule": "link", "status": "review", "priority": 3, "dueInDays": 2, "why": "F5: two submissions, the first declined with a note, the second under review; and a thread of comments" },
+    { "id": "web-extension", "name": "Translate the pricing page", "division": "tech", "project": "tasko-web", "creator": "ana", "assignee": "budi", "status": "in_progress", "priority": 2, "dueInDays": 1, "why": "F5: Budi has asked for more time; the request waits on a reviewer (0018)" },
+    { "id": "web-parent", "name": "Ship the settings page", "division": "tech", "project": "tasko-web", "creator": "mira", "assignee": "budi", "status": "in_progress", "priority": 3, "dueInDays": 8, "why": "F5: a parent with a sub-task in every state, \"1 of 4\"; it can't go to done while one is open (0028)" },
+    { "id": "web-sub-waiting", "name": "List the settings", "division": "tech", "project": "tasko-web", "creator": "mira", "parent": "web-parent", "assignee": "budi", "status": "waiting", "priority": 2, "why": "F5: a waiting sub-task with no proof: ticked straight to done" },
+    { "id": "web-sub-link", "name": "Wire the save button", "division": "tech", "project": "tasko-web", "creator": "mira", "parent": "web-parent", "assignee": "budi", "proofRule": "link", "status": "in_progress", "priority": 2, "why": "F5: a sub-task that needs a link proof: it can't be ticked, only submitted" },
+    { "id": "web-sub-review", "name": "Screenshot the dark theme", "division": "tech", "project": "tasko-web", "creator": "mira", "parent": "web-parent", "assignee": "rangga", "proofRule": "image", "status": "review", "priority": 2, "why": "F5: a sub-task in review, assigned to someone else" },
+    { "id": "web-sub-done", "name": "Name the settings route", "division": "tech", "project": "tasko-web", "creator": "mira", "parent": "web-parent", "assignee": "budi", "status": "done", "priority": 2, "completedDaysAgo": 1, "why": "F5: a done sub-task, the \"1\" of \"1 of 4\"" }
   ],
   "personalTasks": [
     { "id": "mira-todo", "owner": "mira", "title": "Buy domain", "status": "todo", "priority": 2, "dueInDays": 3, "why": "a personal task to do" },
@@ -119,5 +126,20 @@
     { "id": "n-ana-10", "user": "ana", "type": "task_review_requested", "actor": "budi", "task": "web-long", "read": true, "hoursAgo": 40, "why": "Ana has more than one page (v2-B11)" },
     { "id": "n-ana-11", "user": "ana", "type": "task_review_requested", "actor": "budi", "task": "web-overdue", "read": true, "hoursAgo": 44, "why": "Ana has more than one page (v2-B11)" },
     { "id": "n-ana-12", "user": "ana", "type": "task_review_requested", "actor": "budi", "task": "web-in-progress", "read": true, "hoursAgo": 48, "why": "Ana has more than one page (v2-B11)" }
+  ],
+  "proofs": [
+    { "id": "pf-declined", "task": "web-resubmitted", "user": "budi", "hoursAgo": 50, "why": "F5: the first submission, declined by Ana" },
+    { "id": "pf-pending", "task": "web-resubmitted", "user": "budi", "hoursAgo": 2, "why": "F5: the second submission, under review" }
+  ],
+  "reviews": [
+    { "id": "rv-declined", "task": "web-resubmitted", "reviewer": "ana", "decision": "rejected", "reason": "The link is private. Share it with the team and send it again.", "hoursAgo": 48, "why": "F5: the decline and its note, shown under the first submission" }
+  ],
+  "extensionRequests": [
+    { "id": "ext-pending", "task": "web-extension", "requester": "budi", "dueInDays": 4, "reason": "Waiting on the final prices from sales.", "hoursAgo": 5, "why": "F5: a pending request; the detail shows the date asked for" }
+  ],
+  "comments": [
+    { "id": "cm-1", "task": "web-resubmitted", "user": "ana", "body": "Can you add the migration notes too?", "hoursAgo": 52, "why": "F5: the task's thread, oldest first" },
+    { "id": "cm-2", "task": "web-resubmitted", "user": "budi", "body": "Added them under Breaking changes.", "hoursAgo": 51, "why": "F5: a reply from the assignee" },
+    { "id": "cm-3", "task": "web-resubmitted", "user": "mira", "body": "Looks good from my side.", "hoursAgo": 1, "why": "F5: a third voice, the owner, today" }
   ]
 }
