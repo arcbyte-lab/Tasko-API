@@ -117,7 +117,7 @@ describe('cancel, read-only, reopen', () => {
     }
     expect((await api(await as('dimas'), `/projects/${brand}`)).status).toBe(200)
     expect((await api(await as('budi'), `/tasks/${inProgress}`)).status).toBe(200)
-  })
+  }, 20_000) // fifteen writes, each logging in: slow when the suite runs in parallel
 
   it('only the owner reopens, and only a cancelled project; it is in progress again', async () => {
     expect((await post('ana', `/projects/${brand}/reopen`)).status).toBe(409)
