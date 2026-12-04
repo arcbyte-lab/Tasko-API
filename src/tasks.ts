@@ -765,7 +765,9 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
   const tab = tabOf(task)
   const repeatable = tab.kind === 'division' && task.parent_id === null
   const [tabRow, subtasks, comments, assignee, reviewer, proofs, pending, canViewLog, reviews, reviewers] = await Promise.all([
-    c.env.DB.prepare(`select name from ${tab.kind === 'project' ? 'projects' : 'divisions'} where id = ?`).bind(tab.id).first<string>('name'),
+    c.env.DB.prepare(`select name, ${tab.kind === 'project' ? "status = 'cancelled'" : '0'} read_only from ${tab.kind === 'project' ? 'projects' : 'divisions'} where id = ?`)
+      .bind(tab.id)
+      .first<{ name: string; read_only: number }>(),
     c.env.DB.prepare(`select ${TEAM_TASK_COLUMNS} from tasks where parent_id = ? and cancelled_date is null order by created_at, id`)
       .bind(c.req.param('id'))
       .all<TaskRow>(),
@@ -814,7 +816,9 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
     }
   })
   return c.json({
-    tab: { kind: tab.kind, id: tab.id, name: tabRow },
+    tab: { kind: tab.kind, id: tab.id, name: tabRow!.name },
+    // Its project is cancelled (0029): it can be read, not changed.
+    readOnly: tabRow!.read_only === 1,
     subtasks: subtasks.results.map(toTask),
     comments: comments.results.map((r) => ({ author: { id: r.id, name: r.name }, body: r.body, createdAt: iso(r.created_at) })),
     assignee,
