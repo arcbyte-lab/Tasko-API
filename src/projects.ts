@@ -268,7 +268,8 @@ const COPY_MODES = ['tasks', 'team', 'assignees']
  * copy. Every task that isn't archived comes along, sub-tasks under their
  * parent, each `waiting` with no due date and nothing attached. `team` also
  * copies the members and their roles (the old owner as a member);
- * `assignees` also keeps each task's assignee and reviewer who are members.
+ * `assignees` also keeps each task's assignee who is a member. Reviewers
+ * aren't copied: who reviews follows the copy's roles (0040).
  */
 projects.post('/:id{[0-9]+}/clone', async (c) => {
   const { id, me } = await viewer(c)
@@ -299,13 +300,13 @@ projects.post('/:id{[0-9]+}/clone', async (c) => {
   const copyTask = (t: { id: number; parent_id: number | null }) =>
     db
       .prepare(
-        `insert into tasks (code, division_id, project_id, parent_id, creator_id, assignee_id, reviewer_id, name, description, priority_level,
+        `insert into tasks (code, division_id, project_id, parent_id, creator_id, assignee_id, name, description, priority_level,
            status, due_date, required_proof_type, created_at, updated_at)
          select d.prefix || '-' || printf('%04d', 1 + coalesce(
              (select max(cast(substr(x.code, length(d.prefix) + 2) as integer)) from tasks x where substr(x.code, 1, length(d.prefix) + 1) = d.prefix || '-'), 0)),
            src.division_id, ${JUST_CREATED.sql},
            ${t.parent_id === null ? 'null' : `(select max(n.id) from tasks n where n.project_id = ${JUST_CREATED.sql} and n.parent_id is null)`},
-           ?2, ${kept('assignee_id')}, ${kept('reviewer_id')}, src.name, src.description, src.priority_level,
+           ?2, ${kept('assignee_id')}, src.name, src.description, src.priority_level,
            'waiting', null, src.required_proof_type, datetime('now'), datetime('now')
          from tasks src join divisions d on d.id = src.division_id where src.id = ?1`,
       )

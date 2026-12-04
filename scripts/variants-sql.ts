@@ -25,7 +25,7 @@ const REFS: Record<string, Record<string, string>> = {
   divisionMembers: { user: 'users', division: 'divisions' },
   projects: { division: 'divisions', creator: 'users' },
   projectMembers: { user: 'users', project: 'projects' },
-  tasks: { division: 'divisions', project: 'projects', creator: 'users', assignee: 'users', reviewer: 'users', parent: 'tasks' },
+  tasks: { division: 'divisions', project: 'projects', creator: 'users', assignee: 'users', parent: 'tasks' },
   personalTasks: { owner: 'users' },
   notifications: { user: 'users', actor: 'users', task: 'tasks', project: 'projects' },
 }
@@ -86,7 +86,7 @@ export function variantsSql(v: Variants) {
     ),
     ...v.tasks.map(
       (t, i) =>
-        `insert into tasks (id, code, parent_id, division_id, project_id, creator_id, assignee_id, reviewer_id, name, description, priority_level, status, due_date, completed_date, review_date, required_proof_type, cancelled_date, created_at, updated_at) values (${i + 1}, ${q(codeOf.get(t.id))}, ${q(ref('tasks', 'parent', t.parent))}, ${q(ref('tasks', 'division', t.division))}, ${q(ref('tasks', 'project', t.project))}, ${q(ref('tasks', 'creator', t.creator))}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(ref('tasks', 'reviewer', t.reviewer))}, ${q(t.name)}, ${q(t.description)}, ${q(t.priority ?? 2)}, ${q(t.status)}, ${day(t.dueInDays)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${t.status === 'review' ? NOW : 'null'}, ${q(t.proofRule)}, ${t.archivedDaysAgo === undefined ? 'null' : ago(t.archivedDaysAgo)}, ${NOW}, ${NOW});`,
+        `insert into tasks (id, code, parent_id, division_id, project_id, creator_id, assignee_id, name, description, priority_level, status, due_date, completed_date, review_date, required_proof_type, cancelled_date, created_at, updated_at) values (${i + 1}, ${q(codeOf.get(t.id))}, ${q(ref('tasks', 'parent', t.parent))}, ${q(ref('tasks', 'division', t.division))}, ${q(ref('tasks', 'project', t.project))}, ${q(ref('tasks', 'creator', t.creator))}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(t.name)}, ${q(t.description)}, ${q(t.priority ?? 2)}, ${q(t.status)}, ${day(t.dueInDays)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${t.status === 'review' ? NOW : 'null'}, ${q(t.proofRule)}, ${t.archivedDaysAgo === undefined ? 'null' : ago(t.archivedDaysAgo)}, ${NOW}, ${NOW});`,
     ),
     // A task in review was sent with its proof (0004): one by its assignee.
     ...v.tasks.flatMap((t, i) => {

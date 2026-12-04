@@ -28,12 +28,12 @@ describe('seed/variants.json for F3', () => {
     expect(tasks.some((t) => t.archivedDaysAgo !== undefined), 'an archived task').toBe(true)
   })
 
-  it('gives Duplicate an archived parent with a sub-task, an unassigned task and a reviewer', () => {
+  it('gives Duplicate an archived parent with a sub-task, an unassigned task and a review', () => {
     const tasks = tasksOf('brand-refresh')
     const archived = tasks.find((t) => t.archivedDaysAgo !== undefined)!
     expect(tasks.some((t) => t.parent === archived.id), 'a sub-task under an archived task').toBe(true)
     expect(tasks.some((t) => !t.assignee && !t.parent), 'an unassigned task').toBe(true)
-    expect(tasks.some((t) => t.reviewer), 'a reviewer').toBe(true)
+    expect(tasks.some((t) => t.status === 'review'), 'a review').toBe(true)
     for (const t of tasks.filter((t) => t.parent)) {
       expect(tasks.findIndex((p) => p.id === t.parent), `${t.id} after its parent`).toBeLessThan(tasks.indexOf(t))
     }
