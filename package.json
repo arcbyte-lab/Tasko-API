@@ -8,7 +8,7 @@
     "test": "vitest run",
     "db:migrate": "wrangler d1 migrations apply DB --local",
     "db:seed": "wrangler d1 execute DB --local --file seed/seed.sql && wrangler d1 execute DB --local --file seed/cases.sql && wrangler d1 execute DB --local --file seed/calendar.sql",
-    "seed:variants": "bun scripts/variants-sql.ts && wrangler d1 execute DB --local --file seed/variants.sql"
+    "seed:variants": "bun scripts/variants-sql.ts && wrangler d1 execute DB --local --file seed/variants.sql && bun scripts/variants-sql.ts --r2"
   },
   "dependencies": {
     "hono": "^4.13.13"

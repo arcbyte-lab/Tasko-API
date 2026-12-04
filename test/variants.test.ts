@@ -6,7 +6,7 @@ import variants from '../seed/variants.json'
 
 type Row = { id: string; why: string; [k: string]: unknown }
 const v = variants as unknown as Record<string, Row[]>
-const kinds = ['users', 'divisions', 'divisionMembers', 'projects', 'projectMembers', 'tasks', 'personalTasks', 'notifications', 'proofs', 'reviews', 'extensionRequests', 'comments', 'reads']
+const kinds = ['users', 'divisions', 'divisionMembers', 'projects', 'projectMembers', 'tasks', 'personalTasks', 'notifications', 'proofs', 'reviews', 'extensionRequests', 'comments', 'reads', 'attachments']
 const all = kinds.flatMap((k) => v[k].map((row) => ({ kind: k, row })))
 const ids = (kind: string) => new Set(v[kind].map((r) => r.id))
 const values = (kind: string, field: string) => new Set(v[kind].map((r) => r[field]))
@@ -34,6 +34,7 @@ describe('seed/variants.json', () => {
       extensionRequests: [['task', 'tasks'], ['requester', 'users']],
       comments: [['task', 'tasks'], ['user', 'users']],
       reads: [['user', 'users'], ['task', 'tasks']],
+      attachments: [['task', 'tasks'], ['user', 'users']],
     }
     for (const [kind, fields] of Object.entries(refs)) {
       for (const row of v[kind]) {
