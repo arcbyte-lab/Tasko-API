@@ -28,9 +28,8 @@ describe('variants.sql', () => {
     }
   })
 
-  it('names a reviewer only on tasks that need proof', async () => {
-    const { results } = await env.DB.prepare('select required_proof_type p, reviewer_id r from tasks').all<{ p: string | null; r: number | null }>()
-    for (const t of results) expect(t.r !== null).toBe(t.p !== null)
+  it('names no reviewer on any task: who reviews follows the roles (0040)', async () => {
+    expect(await one('select 1 from tasks where reviewer_id is not null')).toBeNull()
   })
 
   it('makes Ana tech’s first lead by join date', async () => {
@@ -101,7 +100,7 @@ describe('the fixture', () => {
   it('points every reference at the same integer id the SQL uses', () => {
     const t = f.tasks.find((t) => t.slug === 'web-review')!
     expect(t.assignee).toBe(idOf('users', 'budi'))
-    expect(t.reviewer).toBe(idOf('users', 'ana'))
+    expect(t.creator).toBe(idOf('users', 'ana'))
     expect(t.project).toBe(idOf('projects', 'tasko-web'))
     expect(t.code).toMatch(/^TECH-\d{4}$/)
     const n = f.notifications.find((n) => n.slug === 'n-review-requested')!

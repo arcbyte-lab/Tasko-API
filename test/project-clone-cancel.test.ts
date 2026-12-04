@@ -62,10 +62,10 @@ describe('POST /projects/:id/clone', () => {
     expect(told).toBe(3)
   })
 
-  it('tasks, team and assignees: assignees and reviewers who are members stay', async () => {
+  it('tasks, team and assignees: assignees who are members stay; no reviewer is copied (0040)', async () => {
     const { tasks } = await copyOf(await clone('citra', 'assignees'))
     const review = tasks.find((t) => t.name === 'Approve the colour palette')!
-    expect(review).toMatchObject({ assignee_id: await user('Budi'), reviewer_id: await user('Citra'), status: 'waiting' })
+    expect(review).toMatchObject({ assignee_id: await user('Budi'), reviewer_id: null, status: 'waiting' })
     expect(tasks.find((t) => t.name === 'Pick a type face')!.assignee_id).toBeNull()
   })
 

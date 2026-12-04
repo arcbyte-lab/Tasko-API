@@ -79,6 +79,13 @@ function dbDate(value: unknown, field: string) {
 
 type Fields = { name?: string; description?: string | null; priority?: number; dueDate?: string | null; assigneeId?: number | null; repeat?: string | null }
 
+/** A proof rule on create (0030): image, file, link, or none. */
+function readProofRule(value: unknown) {
+  if (value == null) return null
+  if (value !== 'image' && value !== 'file' && value !== 'link') throw bad('proofRule must be image, file, link or null')
+  return value
+}
+
 /** A strict ISO 8601 date or date-time, or null; `new Date` alone takes 'March 5' and rolls Feb 30 into March. */
 export function parseDue(s: unknown) {
   const m = typeof s === 'string' && /^(\d{4})-(\d\d)-(\d\d)(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?)?$/.exec(s)
@@ -364,17 +371,23 @@ tasks.post('/tabs/:kind{private|division|project}/:id{[0-9]+}/tasks', async (c) 
   await assertMember(c.env.DB, kind, id, me)
   if (kind === 'project') await assertProjectOpen(c.env.DB, id)
   const f = await readFields(c, ['name', 'priority'])
+  const proofRule = readProofRule((await readBody(c)).proofRule)
   if (f.repeat != null) assertCanRepeat(kind, null, f.dueDate)
   if (f.repeat != null) await assertLead(c.env.DB, id, me)
   if (kind === 'private') {
     if (f.assigneeId != null) throw noAssignee()
+    if (proofRule) throw bad('A private task takes no proof rule')
     return c.json(toTask((await insertPersonalTask(c.env.DB, me, null, f))!), 201)
   }
   await assertAssignable(c.env.DB, kind, id, f.assigneeId)
   const division_id =
     kind === 'division' ? id : (await c.env.DB.prepare('select division_id from projects where id = ?').bind(id).first<number>('division_id'))!
   const project_id = kind === 'project' ? id : null
-  const insert = insertTeamTask(c.env.DB, { division_id, project_id, parent_id: null, creator_id: me, assignee_id: f.assigneeId ?? null }, f)
+  const insert = insertTeamTask(
+    c.env.DB,
+    { division_id, project_id, parent_id: null, creator_id: me, assignee_id: f.assigneeId ?? null, required_proof_type: proofRule },
+    f,
+  )
   const log = logRow(
     c.env.DB,
     {
@@ -694,24 +707,26 @@ tasks.patch('/personal-tasks/:id{[0-9]+}/status', async (c) => {
 })
 
 /**
- * Who reviews a task (arcbyte decision 0004): in a project, its
- * person-in-charge or its author; in a division only, its admin or supervisor.
- * The author counts only while still a member (decision 0002). A reviewer may
- * review their own task.
+ * The task's reviewers (decision 0040), or with [only], just that user if
+ * they are one: a project task's creator, the project's person-in-charge or
+ * its owner; a division task's creator or the division's admins and
+ * supervisors. Each counts only while a member (0002); the first decision
+ * counts, and a reviewer may review their own task.
  */
-/** The task's reviewers, or with [only], just that user if they are one. */
-async function reviewersOf(db: D1Database, task: TeamTask, only: number | null = null) {
+async function reviewersOf(db: D1Database, task: TeamTask & { creator_id?: number }, only: number | null = null) {
   const tab = tabOf(task)
   const sql =
     tab.kind === 'project'
-      ? `select m.user_id id from project_members m join projects p on p.id = m.project_id
-         where m.project_id = ?1 and (m.role = 'person-in-charge' or m.user_id = p.creator_id)`
-      : `select user_id id from division_members where division_id = ?1 and role_type in ('admin', 'supervisor')`
-  const { results } = await db.prepare(`select id from (${sql}) where ?2 is null or id = ?2`).bind(tab.id, only).all<{ id: number }>()
+      ? `select user_id id from project_members where project_id = ?1 and (role in ('person-in-charge', 'owner') or user_id = ?3)`
+      : `select user_id id from division_members where division_id = ?1 and (role_type in ('admin', 'supervisor') or user_id = ?3)`
+  const { results } = await db
+    .prepare(`select id from (${sql}) where ?2 is null or id = ?2`)
+    .bind(tab.id, only, task.creator_id ?? null)
+    .all<{ id: number }>()
   return results.map((r) => r.id)
 }
 
-const isReviewer = async (db: D1Database, task: TeamTask, userId: number) => (await reviewersOf(db, task, userId)).length > 0
+const isReviewer = async (db: D1Database, task: TeamTask & { creator_id?: number }, userId: number) => (await reviewersOf(db, task, userId)).length > 0
 
 /** One team task, for opening it from an activity log row (arcbyte decision 0014). */
 tasks.get('/tasks/:id{[0-9]+}', async (c) => {

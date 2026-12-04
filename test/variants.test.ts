@@ -68,9 +68,8 @@ describe('seed/variants.json', () => {
     }
   })
 
-  it('names a reviewer exactly when a task needs proof (0036)', () => {
-    for (const t of v.tasks) expect(Boolean(t.reviewer), t.id).toBe(Boolean(t.proofRule))
-    expect(v.tasks.some((t) => t.reviewer && t.reviewer === t.assignee), 'a self-review').toBe(true)
+  it('names no reviewer: who reviews follows the roles (0040)', () => {
+    expect(v.tasks.some((t) => 'reviewer' in t)).toBe(false)
   })
 
   it('has the edge cases the base promises', () => {
