@@ -23,6 +23,7 @@ type Row = {
   body: string
   created_at: string
   unread: number
+  read_only: number
 }
 
 discussions.get('/discussions', async (c) => {
@@ -33,6 +34,7 @@ discussions.get('/discussions', async (c) => {
        case when t.project_id is null then 'division' else 'project' end tab_kind,
        coalesce(t.project_id, t.division_id) tab_id,
        coalesce((select p.name from projects p where p.id = t.project_id), (select d.name from divisions d where d.id = t.division_id)) tab_name,
+       coalesce((select p.status = 'cancelled' from projects p where p.id = t.project_id), 0) read_only,
        u.id author_id, u.name author_name, coalesce(c.comment, '') body, c.created_at,
        (select count(*) from comments x
          where x.task_id = t.id and x.deleted_at is null and x.user_id != ?1
@@ -55,6 +57,8 @@ discussions.get('/discussions', async (c) => {
     tab: { kind: r.tab_kind, id: r.tab_id, name: r.tab_name },
     last: { author: { id: r.author_id, name: r.author_name }, body: r.body, createdAt: iso(r.created_at) },
     unread: r.unread,
+    // Its project is cancelled (0029): the thread reads, it takes no reply.
+    readOnly: r.read_only === 1,
   }))
   // The rails badge counts chats with something unread, not messages.
   return c.json({ unread: list.filter((d) => d.unread > 0).length, discussions: list })
