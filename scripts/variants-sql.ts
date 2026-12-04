@@ -13,6 +13,7 @@
  * `archivedDaysAgo` archives it, as `cancelled_date` does (0019).
  * A task in review gets one proof by its assignee, unless `proofs` lists its
  * submissions (F5); `reviews`, `extensionRequests` and `comments` are as sent.
+ * `reads` marks how far a user has read a thread (F6).
  * Filling staging (--remote) wipes it: only when the owner says go.
  */
 
@@ -34,6 +35,7 @@ const REFS: Record<string, Record<string, string>> = {
   reviews: { task: 'tasks', reviewer: 'users' },
   extensionRequests: { task: 'tasks', requester: 'users' },
   comments: { task: 'tasks', user: 'users' },
+  reads: { user: 'users', task: 'tasks' },
 }
 
 const q = (v: unknown) => (v === undefined || v === null ? 'null' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`)
@@ -115,9 +117,14 @@ export function variantsSql(v: Variants) {
       const t = v.tasks.find((t) => t.id === x.task)!
       return `insert into task_deadline_requests (task_id, requester_id, current_due_date, requested_due_date, reason, status, created_at, updated_at) values (${ref('extensionRequests', 'task', x.task)}, ${ref('extensionRequests', 'requester', x.requester)}, ${day(t.dueInDays)}, ${day(x.dueInDays)}, ${q(x.reason)}, 'pending', ${hoursAgo(x.hoursAgo)}, ${hoursAgo(x.hoursAgo)});`
     }),
-    ...(v.comments ?? []).map(
+    // Oldest first, so ids follow time as they do live: /discussions orders by id.
+    ...[...(v.comments ?? [])].sort((a, b) => Number(b.hoursAgo ?? 0) - Number(a.hoursAgo ?? 0)).map(
       (m) =>
         `insert into comments (task_id, user_id, comment, created_at, updated_at) values (${ref('comments', 'task', m.task)}, ${ref('comments', 'user', m.user)}, ${q(m.body)}, ${hoursAgo(m.hoursAgo)}, ${hoursAgo(m.hoursAgo)});`,
+    ),
+    ...(v.reads ?? []).map(
+      (x) =>
+        `insert into discussion_reads (user_id, task_id, last_read_at) values (${ref('reads', 'user', x.user)}, ${ref('reads', 'task', x.task)}, ${hoursAgo(x.hoursAgo)});`,
     ),
     // Mira's bell (0038): `data` as notify() writes it, so GET /notifications
     // words it and finds its target. Their ids are the slugs, in SQL and export.
