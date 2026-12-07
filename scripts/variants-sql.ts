@@ -18,6 +18,11 @@
  * R2 (attachments, image and file proofs) gets one in the local bucket:
  *
  *   bun scripts/variants-sql.ts --r2                  # puts them into the local R2
+ *
+ * `recurring` are schedules (F8, 0024); a task's `recurring` makes it one of
+ * their occurrences, due at the schedule's `dueTime`. A schedule's run count is
+ * its occurrences; an Active one's next run is its latest occurrence's due
+ * date (the next is created then), or `nextRunInDays` before its first.
  * Filling staging (--remote) wipes it: only when the owner says go.
  */
 
@@ -32,7 +37,8 @@ const REFS: Record<string, Record<string, string>> = {
   divisionMembers: { user: 'users', division: 'divisions' },
   projects: { division: 'divisions', creator: 'users' },
   projectMembers: { user: 'users', project: 'projects' },
-  tasks: { division: 'divisions', project: 'projects', creator: 'users', assignee: 'users', parent: 'tasks' },
+  tasks: { division: 'divisions', project: 'projects', creator: 'users', assignee: 'users', parent: 'tasks', recurring: 'recurring' },
+  recurring: { division: 'divisions', creator: 'users', assignee: 'users' },
   personalTasks: { owner: 'users' },
   notifications: { user: 'users', actor: 'users', task: 'tasks', project: 'projects' },
   proofs: { task: 'tasks', user: 'users' },
@@ -50,6 +56,12 @@ const date = (n: unknown) => (n === undefined ? 'null' : `date('now', '+7 hours'
 const ago = (n: unknown) => (n === undefined ? "datetime('now')" : `datetime('now', '-${n} days')`)
 const NOW = "datetime('now')"
 const hoursAgo = (n: unknown) => `datetime('now', '-${Number(n ?? 0)} hours')`
+/** [day] at a team wall-clock time, `HH:MM`. */
+const dayAt = (n: unknown, time: unknown) => {
+  if (n === undefined || time === undefined) return day(n)
+  const [h, m] = String(time).split(':')
+  return `datetime(${day(n)}, '+${Number(h)} hours', '+${Number(m)} minutes')`
+}
 
 /** The statements that empty the tables and fill them, and the fixture for the app. */
 export function variantsSql(v: Variants) {
@@ -101,9 +113,17 @@ export function variantsSql(v: Variants) {
       (m, i) =>
         `insert into project_members (id, project_id, user_id, role, created_at, updated_at) values (${i + 1}, ${ref('projectMembers', 'project', m.project)}, ${ref('projectMembers', 'user', m.user)}, ${q(m.role)}, ${NOW}, ${NOW});`,
     ),
+    ...(v.recurring ?? []).map((s, i) => {
+      const occ = v.tasks.filter((t) => t.recurring === s.id).sort((a, b) => Number(a.dueInDays) - Number(b.dueInDays))
+      const latest = occ.at(-1)
+      const next = s.status !== 'Active' ? 'null' : latest ? dayAt(latest.dueInDays, s.dueTime) : dayAt(s.nextRunInDays, s.dueTime)
+      const last = occ.length >= 2 ? dayAt(occ.at(-2)!.dueInDays, s.dueTime) : occ.length ? ago(s.createdDaysAgo) : 'null'
+      const days = JSON.stringify({ every: s.every ?? 1, weekdays: s.weekdays ?? [] })
+      return `insert into recurring_tasks (id, division_id, creator_id, assignee_id, name, description, priority_level, required_proof_type, frequency, schedule_days, due_time, status, paused_at, ends_on, ends_after, run_count, last_run_at, next_run_at, created_at, updated_at) values (${i + 1}, ${ref('recurring', 'division', s.division)}, ${ref('recurring', 'creator', s.creator)}, ${q(ref('recurring', 'assignee', s.assignee))}, ${q(s.name)}, ${q(s.note)}, ${q(s.priority ?? 2)}, ${q(s.proofRule)}, ${q(s.frequency)}, ${q(days)}, ${q(s.dueTime)}, ${q(s.status)}, ${s.pausedDaysAgo === undefined ? 'null' : ago(s.pausedDaysAgo)}, ${date(s.endsOnInDays)}, ${q(s.endsAfter)}, ${occ.length}, ${last}, ${next}, ${ago(s.createdDaysAgo)}, ${NOW});`
+    }),
     ...v.tasks.map(
       (t, i) =>
-        `insert into tasks (id, code, parent_id, division_id, project_id, creator_id, assignee_id, name, description, priority_level, status, due_date, completed_date, review_date, required_proof_type, cancelled_date, created_at, updated_at) values (${i + 1}, ${q(codeOf.get(t.id))}, ${q(ref('tasks', 'parent', t.parent))}, ${q(ref('tasks', 'division', t.division))}, ${q(ref('tasks', 'project', t.project))}, ${q(ref('tasks', 'creator', t.creator))}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(t.name)}, ${q(t.description)}, ${q(t.priority ?? 2)}, ${q(t.status)}, ${day(t.dueInDays)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${t.status === 'review' ? NOW : 'null'}, ${q(t.proofRule)}, ${t.archivedDaysAgo === undefined ? 'null' : ago(t.archivedDaysAgo)}, ${NOW}, ${NOW});`,
+        `insert into tasks (id, code, parent_id, division_id, project_id, creator_id, assignee_id, name, description, priority_level, status, due_date, completed_date, review_date, required_proof_type, cancelled_date, recurring_task_id, created_at, updated_at) values (${i + 1}, ${q(codeOf.get(t.id))}, ${q(ref('tasks', 'parent', t.parent))}, ${q(ref('tasks', 'division', t.division))}, ${q(ref('tasks', 'project', t.project))}, ${q(ref('tasks', 'creator', t.creator))}, ${q(ref('tasks', 'assignee', t.assignee))}, ${q(t.name)}, ${q(t.description)}, ${q(t.priority ?? 2)}, ${q(t.status)}, ${dayAt(t.dueInDays, v.recurring?.find((s) => s.id === t.recurring)?.dueTime)}, ${t.completedDaysAgo === undefined ? 'null' : day(-Number(t.completedDaysAgo))}, ${t.status === 'review' ? NOW : 'null'}, ${q(t.proofRule)}, ${t.archivedDaysAgo === undefined ? 'null' : ago(t.archivedDaysAgo)}, ${q(ref('tasks', 'recurring', t.recurring))}, ${NOW}, ${NOW});`,
     ),
     // A task in review was sent with its proof (0004): one by its assignee,
     // unless `proofs` lists its submissions.

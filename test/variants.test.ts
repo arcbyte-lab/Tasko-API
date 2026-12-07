@@ -6,7 +6,7 @@ import variants from '../seed/variants.json'
 
 type Row = { id: string; why: string; [k: string]: unknown }
 const v = variants as unknown as Record<string, Row[]>
-const kinds = ['users', 'divisions', 'divisionMembers', 'projects', 'projectMembers', 'tasks', 'personalTasks', 'notifications', 'proofs', 'reviews', 'extensionRequests', 'comments', 'reads', 'attachments']
+const kinds = ['users', 'divisions', 'divisionMembers', 'projects', 'projectMembers', 'tasks', 'personalTasks', 'notifications', 'proofs', 'reviews', 'extensionRequests', 'comments', 'reads', 'attachments', 'recurring']
 const all = kinds.flatMap((k) => v[k].map((row) => ({ kind: k, row })))
 const ids = (kind: string) => new Set(v[kind].map((r) => r.id))
 const values = (kind: string, field: string) => new Set(v[kind].map((r) => r[field]))
@@ -26,7 +26,8 @@ describe('seed/variants.json', () => {
       divisionMembers: [['user', 'users'], ['division', 'divisions']],
       projects: [['division', 'divisions'], ['creator', 'users']],
       projectMembers: [['user', 'users'], ['project', 'projects']],
-      tasks: [['division', 'divisions'], ['project', 'projects'], ['creator', 'users'], ['assignee', 'users'], ['reviewer', 'users']],
+      tasks: [['division', 'divisions'], ['project', 'projects'], ['creator', 'users'], ['assignee', 'users'], ['reviewer', 'users'], ['recurring', 'recurring']],
+      recurring: [['division', 'divisions'], ['creator', 'users'], ['assignee', 'users']],
       personalTasks: [['owner', 'users']],
       notifications: [['user', 'users'], ['actor', 'users'], ['task', 'tasks'], ['project', 'projects']],
       proofs: [['task', 'tasks'], ['user', 'users']],
@@ -147,5 +148,42 @@ describe('home cases for Mira (v2-A6)', () => {
     expect(hers.some((n) => n.read) && hers.some((n) => !n.read), 'read and unread').toBe(true)
     expect(hers.some((n) => (n.hoursAgo as number) < 24) && hers.some((n) => (n.hoursAgo as number) >= 24), 'today and earlier').toBe(true)
     for (const n of hers) expect(Boolean(n.task) !== Boolean(n.project), `${n.id} points at one thing`).toBe(true)
+  })
+})
+
+describe('recurring schedules (F8, 0024)', () => {
+  const occurrences = (id: string) => v.tasks.filter((t) => t.recurring === id)
+  const leads = new Set(v.divisionMembers.filter((m) => m.role === 'admin' || m.role === 'supervisor').map((m) => `${m.division}/${m.user}`))
+  const member = new Set(v.divisionMembers.map((m) => `${m.division}/${m.user}`))
+
+  it('has a schedule in every state the frames draw', () => {
+    const r = v.recurring
+    const active = r.filter((s) => s.status === 'Active' && occurrences(s.id).length)
+    expect(active.some((s) => occurrences(s.id).length >= 5 && !s.endsOnInDays && !s.endsAfter), 'never ends, 5 tasks').toBe(true)
+    expect(active.some((s) => (s.every as number) > 1 && s.frequency === 'weekly'), 'every 2 weeks').toBe(true)
+    expect(active.some((s) => s.endsAfter), 'after N').toBe(true)
+    expect(active.some((s) => (s.endsOnInDays as number) > 0), 'until a date').toBe(true)
+    expect(r.some((s) => s.status === 'Active' && !occurrences(s.id).length && (s.nextRunInDays as number) > 0), 'not started').toBe(true)
+    expect(r.some((s) => s.status === 'Ended'), 'ended').toBe(true)
+    expect(r.some((s) => s.status === 'Paused' && s.pausedDaysAgo !== undefined), 'paused').toBe(true)
+    expect(new Set(r.map((s) => s.division)).size, 'more than one division').toBeGreaterThan(1)
+  })
+
+  it("gives occurrences every status: done, done late, overdue and open", () => {
+    const occ = v.tasks.filter((t) => t.recurring)
+    expect(occ.some((t) => t.status === 'done' && (t.completedDaysAgo as number) < -(t.dueInDays as number)), 'done late').toBe(true)
+    expect(occ.some((t) => t.status !== 'done' && (t.dueInDays as number) < 0), 'overdue').toBe(true)
+    expect(occ.some((t) => t.status !== 'done' && (t.dueInDays as number) >= 0), 'open').toBe(true)
+  })
+
+  it("keeps each schedule a lead's, in its division, with its occurrences matching it", () => {
+    for (const s of v.recurring) {
+      expect(leads.has(`${s.division}/${s.creator}`), `${s.id}: made by a lead (0012)`).toBe(true)
+      if (s.assignee) expect(member.has(`${s.division}/${s.assignee}`), `${s.id}: assignee in the division`).toBe(true)
+      if (s.endsAfter) expect(occurrences(s.id).length, s.id).toBeLessThan(s.endsAfter as number)
+      for (const t of occurrences(s.id)) {
+        expect([t.division, t.name, t.creator, t.assignee, t.project, t.parent], t.id).toEqual([s.division, s.name, s.creator, s.assignee, undefined, undefined])
+      }
+    }
   })
 })
