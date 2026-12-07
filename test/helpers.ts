@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers'
-import app from '../src/index'
+import { app } from '../src/index'
 
 export async function login(email = 'mira@arcbyte.dev') {
   const res = await app.request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password: 'password' }) }, env)

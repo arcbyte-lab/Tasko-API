@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
-import app from '../src/index'
+import { app } from '../src/index'
 
 const post = (path: string, body: unknown, token?: string) =>
   app.request(path, { method: 'POST', body: JSON.stringify(body), headers: token ? { Authorization: `Bearer ${token}` } : {} }, env)

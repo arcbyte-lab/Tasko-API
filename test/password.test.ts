@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
-import app from '../src/index'
+import { app } from '../src/index'
 import { api, login } from './helpers'
 
 // v2-A4: avatar on /me, changing the password, and the must-change gate.

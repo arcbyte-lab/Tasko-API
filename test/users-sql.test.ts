@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { expect, it } from 'vitest'
 import { usersSql } from '../scripts/users-sql'
-import app from '../src/index'
+import { app } from '../src/index'
 
 const login = (email: string, password: string) =>
   app.request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, env)

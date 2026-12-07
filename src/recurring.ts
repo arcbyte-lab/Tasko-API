@@ -81,21 +81,74 @@ export const pastEnd = (r: Rule, slot: string, runCount: number) =>
  * Creates [s]'s occurrence due at [slot], and moves the schedule on: one more
  * run, and the next is created when this one comes due. The occurrence's
  * creator is the schedule's, so it reviews it with the division's leads (0040).
+ * Only while [s] is still active and unmoved since read, so two runs at once
+ * (the cron overlapping itself, or a lead) never make the same task twice.
  */
 export async function occur(db: D1Database, s: Schedule, slot: string, actorId: number) {
-  const [inserted] = await db.batch<TaskRow>([
+  const [, inserted] = await db.batch<TaskRow>([
+    db.prepare(
+      `update recurring_tasks set run_count = run_count + 1, last_run_at = datetime('now'), next_run_at = ?1, updated_at = datetime('now')
+       where id = ?2 and status = 'Active' and next_run_at is ?3 and run_count = ?4`,
+    ).bind(slot, s.id, s.next_run_at, s.run_count),
     insertTeamTask(
       db,
       { division_id: s.division_id, project_id: null, parent_id: null, creator_id: s.creator_id, assignee_id: s.assignee_id, required_proof_type: s.required_proof_type, recurring_task_id: s.id },
       { name: s.name, description: s.description, priority: s.priority_level, dueDate: slot },
+      ' and changes() = 1',
     ),
-    db.prepare(
-      "update recurring_tasks set run_count = run_count + 1, last_run_at = datetime('now'), next_run_at = ?, updated_at = datetime('now') where id = ?",
-    ).bind(slot, s.id),
   ])
   const task = inserted.results[0]
   if (task?.assignee_id != null) await notify(db, [task.assignee_id], 'task_assigned', { taskId: task.id, taskName: task.name, actorId })
   return task
+}
+
+/** [slot] moved to [time] on its own team day. */
+function atTime(slot: string, time: string) {
+  const [h, m] = time.split(':').map(Number)
+  return toDb(midnight(teamDay(fromDb(slot))) + h * 3600_000 + m * 60_000)
+}
+
+/**
+ * The slot after [after], at the rule's time now (a change applies from the
+ * next task), skipping steps already past [now]: no catch-up (0024). Steps
+ * from [after], so every N weeks keeps its weeks.
+ */
+export function nextSlot(r: Rule, after: string, now: number) {
+  const step = (slot: string) => atTime(nextDue(slot, repeatOf(r))!, r.dueTime)
+  let slot = step(after)
+  while (fromDb(slot) < now) slot = step(slot)
+  return slot
+}
+
+/**
+ * The cron (0024), every 15 minutes: each active schedule whose next run has
+ * passed gets its next task, even if the last isn't done, or ends once it has
+ * run out. A schedule not started yet makes its first task when its start day
+ * begins, due at its first slot, so the team sees it that morning. Returns how
+ * many tasks it made.
+ */
+export async function runDue(db: D1Database, now = Date.now()) {
+  const tomorrow = toDb(midnight(teamDay(now)) + 86_400_000)
+  const { results } = await db
+    .prepare(
+      `${SELECT} where r.status = 'Active' and r.deleted_at is null and r.next_run_at is not null
+       and (r.next_run_at <= ?1 or (r.run_count = 0 and r.next_run_at < ?2)) order by r.next_run_at, r.id`,
+    )
+    .bind(toDb(now), tomorrow)
+    .all<Schedule>()
+  let made = 0
+  for (const s of results) {
+    const r = ruleOf(s)
+    const next = s.next_run_at!
+    const slot = s.run_count === 0 && fromDb(next) >= now ? next : nextSlot(r, next, now)
+    if (pastEnd(r, slot, s.run_count)) {
+      await db
+        .prepare("update recurring_tasks set status = 'Ended', next_run_at = null, updated_at = datetime('now') where id = ? and status = 'Active' and next_run_at is ?")
+        .bind(s.id, next)
+        .run()
+    } else if (await occur(db, s, slot, s.creator_id)) made++
+  }
+  return made
 }
 
 /** Runs [s] from [from]: its first occurrence at the next slot, or Ended when that falls past its end. */
