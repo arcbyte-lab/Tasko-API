@@ -1,5 +1,3 @@
-import { HTTPException } from 'hono/http-exception'
-
 /**
  * A recurring rule's date steps (arcbyte decision 0024). Since v2-A22 the rule
  * lives on a schedule (`recurring_tasks`), not on a task; the schedule routes
@@ -13,26 +11,6 @@ export type Repeat = {
   weekdays: number[]
   until: string | null
   count: number | null
-}
-
-const UNITS = ['day', 'week', 'month', 'year']
-const bad = (message: string) => new HTTPException(400, { message })
-
-/** The body's `repeat`, checked, as the JSON to store; null turns it off. */
-export function readRepeat(v: unknown): string | null {
-  if (v === null) return null
-  if (typeof v !== 'object' || Array.isArray(v)) throw bad('repeat must be an object or null')
-  const { every, unit, weekdays = [], until = null, count = null } = v as Record<string, unknown>
-  if (!Number.isInteger(every) || (every as number) < 1 || (every as number) > 999) throw bad('repeat.every must be 1 to 999')
-  if (typeof unit !== 'string' || !UNITS.includes(unit)) throw bad('repeat.unit must be one of ' + UNITS.join(', '))
-  if (!Array.isArray(weekdays) || !weekdays.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)) {
-    throw bad('repeat.weekdays must be ISO weekdays, 1 (Monday) to 7')
-  }
-  if (until !== null && (typeof until !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(until))) throw bad('repeat.until must be YYYY-MM-DD or null')
-  if (count !== null && (!Number.isInteger(count) || (count as number) < 1)) throw bad('repeat.count must be at least 1, or null')
-  if (until !== null && count !== null) throw bad('repeat ends on a date or after a count, not both')
-  const days = unit === 'week' ? [...new Set(weekdays as number[])].sort() : []
-  return JSON.stringify({ every, unit, weekdays: days, until, count } satisfies Repeat)
 }
 
 // ponytail: the team's day is fixed UTC+7, as in seed.sql; take the zone from the task's creator if the team spans zones.

@@ -7,6 +7,7 @@ import { projects } from './projects'
 import { logs } from './logs'
 import { discussions } from './discussions'
 import { media, mediaFiles } from './media'
+import { recurring } from './recurring'
 
 const app = new Hono<AppEnv>()
 
@@ -40,5 +41,6 @@ app.route('/projects', projects)
 app.route('/', logs)
 app.route('/', discussions)
 app.route('/', media)
+app.route('/', recurring)
 
 export default app
