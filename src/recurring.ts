@@ -151,8 +151,21 @@ export async function runDue(db: D1Database, now = Date.now()) {
   return made
 }
 
-/** Runs [s] from [from]: its first occurrence at the next slot, or Ended when that falls past its end. */
+/**
+ * Runs [s] from [from]: its next occurrence at the next slot, or Ended when
+ * that falls past its end. Its latest task, if still ahead, already is the
+ * upcoming one (made before a pause), so it stays the next run and no second
+ * task is made for its slot.
+ */
 async function runFrom(db: D1Database, s: Schedule, from: number, actorId: number) {
+  const latest = await db
+    .prepare('select max(due_date) d from tasks where recurring_task_id = ? and cancelled_date is null')
+    .bind(s.id)
+    .first<string | null>('d')
+  if (latest && fromDb(latest) >= from) {
+    await db.prepare("update recurring_tasks set next_run_at = ?, updated_at = datetime('now') where id = ?").bind(latest, s.id).run()
+    return
+  }
   const slot = firstSlot(ruleOf(s), from)
   if (pastEnd(ruleOf(s), slot, s.run_count)) {
     await db.prepare("update recurring_tasks set status = 'Ended', next_run_at = null, updated_at = datetime('now') where id = ?").bind(s.id).run()
