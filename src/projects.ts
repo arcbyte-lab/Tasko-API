@@ -53,7 +53,7 @@ const memberLog = (c: Context<AppEnv>, project: { id: number; division_id: numbe
   )
 
 /** A division lead: its admin or supervisor, in a division that isn't deleted (0010). */
-async function isLead(db: D1Database, divisionId: number, me: number) {
+export async function isLead(db: D1Database, divisionId: number, me: number) {
   const role = await db
     .prepare(
       `select m.role_type from division_members m join divisions d on d.id = m.division_id

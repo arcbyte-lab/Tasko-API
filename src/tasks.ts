@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception'
 import { JUST_INSERTED, logRow, opensLog } from './activity'
 import type { AppEnv } from './auth'
 import { notify } from './notifications'
+import { ruleOf, type Schedule } from './recurring'
 import { assertMember, iso, PERSONAL_TASK_COLUMNS, STATUS, TEAM_TASK_COLUMNS, toTask, type TaskRow } from './tabs'
 
 /** The app sends the Dart enum name; the database holds the snake_case value. */
@@ -76,10 +77,10 @@ function dbDate(value: unknown, field: string) {
   return date.toISOString().slice(0, 19).replace('T', ' ')
 }
 
-type Fields = { name?: string; description?: string | null; priority?: number; dueDate?: string | null; assigneeId?: number | null }
+export type Fields = { name?: string; description?: string | null; priority?: number; dueDate?: string | null; assigneeId?: number | null }
 
 /** A proof rule on create (0030): image, file, link, or none. */
-function readProofRule(value: unknown) {
+export function readProofRule(value: unknown) {
   if (value == null) return null
   if (value !== 'image' && value !== 'file' && value !== 'link') throw bad('proofRule must be image, file, link or null')
   return value
@@ -129,7 +130,7 @@ async function isAssignable(db: D1Database, kind: 'division' | 'project', tabId:
 }
 
 /** 422 unless [assigneeId] is null or assignable in the tab. */
-async function assertAssignable(db: D1Database, kind: 'division' | 'project', tabId: number, assigneeId: number | null | undefined) {
+export async function assertAssignable(db: D1Database, kind: 'division' | 'project', tabId: number, assigneeId: number | null | undefined) {
   if (assigneeId != null && !(await isAssignable(db, kind, tabId, assigneeId))) {
     throw new HTTPException(422, { message: 'The assignee is not a member of this tab' })
   }
@@ -191,25 +192,25 @@ async function ownPersonalTask(c: Context<AppEnv>) {
  * `code` is the division's prefix and the next number in that division, worked
  * out inside the insert so two inserts can never take the same one.
  */
-function insertTeamTask(
+export function insertTeamTask(
   db: D1Database,
-  t: TeamTask & { parent_id: number | null; creator_id: number; required_proof_type?: string | null },
+  t: TeamTask & { parent_id: number | null; creator_id: number; required_proof_type?: string | null; recurring_task_id?: number | null },
   f: Fields,
   where = '',
 ) {
   return db
     .prepare(
       `insert into tasks (code, division_id, project_id, parent_id, creator_id, assignee_id, name, description, priority_level, due_date,
-         required_proof_type, created_at, updated_at)
+         required_proof_type, recurring_task_id, created_at, updated_at)
        select d.prefix || '-' || printf('%04d', 1 + coalesce(
            (select max(cast(substr(x.code, length(d.prefix) + 2) as integer)) from tasks x where substr(x.code, 1, length(d.prefix) + 1) = d.prefix || '-'), 0)),
-         d.id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now'), datetime('now')
+         d.id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, datetime('now'), datetime('now')
        from divisions d where d.id = ?1${where}
        returning ${TEAM_TASK_COLUMNS}`,
     )
     .bind(
       t.division_id, t.project_id, t.parent_id, t.creator_id, t.assignee_id, f.name, f.description ?? null, f.priority ?? 2, f.dueDate ?? null,
-      t.required_proof_type ?? null,
+      t.required_proof_type ?? null, t.recurring_task_id ?? null,
     )
 }
 
@@ -666,7 +667,7 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
   const me = c.get('user').id
   const task = await teamTask(c)
   const tab = tabOf(task)
-  const [tabRow, subtasks, comments, assignee, reviewer, proofs, pending, canViewLog, reviews, reviewers] = await Promise.all([
+  const [tabRow, subtasks, comments, assignee, reviewer, proofs, pending, canViewLog, reviews, reviewers, schedule] = await Promise.all([
     c.env.DB.prepare(`select name, ${tab.kind === 'project' ? "status = 'cancelled'" : '0'} read_only from ${tab.kind === 'project' ? 'projects' : 'divisions'} where id = ?`)
       .bind(tab.id)
       .first<{ name: string; read_only: number }>(),
@@ -699,6 +700,7 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
       .bind(c.req.param('id'))
       .all<{ decision: string; reason: string | null; created_at: string; id: number; name: string }>(),
     reviewersOf(c.env.DB, task),
+    c.env.DB.prepare('select r.* from recurring_tasks r join tasks t on t.recurring_task_id = r.id where t.id = ?').bind(task.id).first<Schedule>(),
   ])
   const reviewerNames = reviewers.length
     ? await c.env.DB.prepare(`select id, name from users where id in (${reviewers.map(() => '?').join(', ')}) order by name`)
@@ -737,6 +739,8 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
     canRequestExtension: task.assignee_id === me && !reviewer && (task.status === 'waiting' || task.status === 'in_progress'),
     // Leads only (decision 0014): the division's admins and supervisors, or the project's owners and persons-in-charge.
     canViewLog,
+    // An occurrence names its schedule and rule, for the context strip (F8, 0024).
+    recurring: schedule && { id: schedule.id, name: schedule.name, rule: ruleOf(schedule) },
   })
 })
 
