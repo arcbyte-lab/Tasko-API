@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { beforeEach, describe, expect, it } from 'vitest'
-import app from '../src/index'
+import { app } from '../src/index'
 import { signedUrl } from '../src/media'
 import { api, login } from './helpers'
 

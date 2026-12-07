@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { beforeEach, describe, expect, it } from 'vitest'
-import app from '../src/index'
+import { app } from '../src/index'
 import { variantsSql, type Variants } from '../scripts/variants-sql'
 import variants from '../seed/variants.json'
 import { api, login } from './helpers'

@@ -12,6 +12,8 @@
   ],
   // Media files (arcbyte decision 0019). Links to them are signed with the
   // MEDIA_URL_KEY secret: `wrangler secret put MEDIA_URL_KEY`.
+  // The recurring tasks' cron (arcbyte 0024): makes each schedule's next task.
+  "triggers": { "crons": ["*/15 * * * *"] },
   "r2_buckets": [
     {
       "binding": "MEDIA",

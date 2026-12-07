@@ -7,7 +7,7 @@ import { projects } from './projects'
 import { logs } from './logs'
 import { discussions } from './discussions'
 import { media, mediaFiles } from './media'
-import { recurring } from './recurring'
+import { recurring, runDue } from './recurring'
 
 const app = new Hono<AppEnv>()
 
@@ -43,4 +43,10 @@ app.route('/', discussions)
 app.route('/', media)
 app.route('/', recurring)
 
-export default app
+export { app }
+
+export default {
+  fetch: app.fetch,
+  // The recurring tasks' cron (0024; wrangler.jsonc's triggers).
+  scheduled: (_controller, env, ctx) => ctx.waitUntil(runDue(env.DB).then(() => undefined)),
+} satisfies ExportedHandler<CloudflareBindings>
