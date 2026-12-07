@@ -14,7 +14,6 @@ beforeEach(async () => {
 
 const send = (method: string, path: string, body: unknown, token = ana) => api(token, path, { method, body: JSON.stringify(body) })
 const json = async (res: Response | Promise<Response>) => (await res).json() as Promise<any>
-const WEEKLY = { every: 1, unit: 'week', weekdays: [1] }
 
 async function logs() {
   const { results } = await env.DB.prepare(
@@ -47,16 +46,9 @@ describe('create', () => {
     expect(await logs()).toEqual([
       {
         actor_id: 2, actor_name: 'Ana', action: 'task.created', subject_type: 'task', subject_id: task.id, subject_label: 'Ship beta',
-        division_id: 1, project_id: 1, target_user_id: 3, changes: { name: 'Ship beta', priority: 4, assigneeId: 3, repeat: null },
+        division_id: 1, project_id: 1, target_user_id: 3, changes: { name: 'Ship beta', priority: 4, assigneeId: 3 },
       },
     ])
-  })
-
-  it('a repeating task: the row still points at the task, not the series update', async () => {
-    const task = await json(send('POST', '/tabs/division/1/tasks', { name: 'Backup', priority: 2, dueDate: '2026-11-02', repeat: WEEKLY }))
-    const [row] = await logs()
-    expect(row).toMatchObject({ subject_id: task.id, project_id: null, target_user_id: null })
-    expect(row.changes.repeat).toMatchObject({ every: 1, unit: 'week' })
   })
 })
 
@@ -91,16 +83,6 @@ describe('edit', () => {
       ['task.unassigned', 1, { assigneeId: [1, 3], assigneeName: 'Mira' }],
       ['task.assigned', 3, { assigneeId: [1, 3], assigneeName: 'Budi' }],
     ])
-  })
-
-  it('a repeat is set, changed and stopped', async () => {
-    await send('PATCH', '/tasks/23', { repeat: WEEKLY })
-    await send('PATCH', '/tasks/23', { repeat: { ...WEEKLY, weekdays: [1, 4] } })
-    await send('PATCH', '/tasks/23', { repeat: { ...WEEKLY, weekdays: [1, 4] } })
-    await send('PATCH', '/tasks/23', { repeat: null })
-    const rows = await logs()
-    expect(rows.map((r) => r.action)).toEqual(['repeat.set', 'repeat.changed', 'repeat.stopped'])
-    expect(rows[1].changes.repeat.map((r: any) => r.weekdays)).toEqual([[1], [1, 4]])
   })
 
   it('a refused edit writes nothing', async () => {
@@ -171,36 +153,6 @@ describe('status and reviews', () => {
       ['task.rejected', 1, 3, { status: ['review', 'in_progress'], reason: 'blurry' }],
       ['task.approved', 2, 1, { status: ['review', 'done'] }],
     ])
-  })
-})
-
-describe('repeats', () => {
-  it('finishing a repeating task logs the next one, on the new task, for its assignee', async () => {
-    await send('PATCH', '/tasks/23', { repeat: WEEKLY })
-    await send('PATCH', '/tasks/23/status', { status: 'done' }, mira)
-    const next = (await env.DB.prepare('select id from tasks where series_id = 23 and id != 23').first<number>('id'))!
-    const rows = await logs()
-    expect(rows.map((r) => r.action)).toEqual(['repeat.set', 'task.completed', 'repeat.next_created'])
-    expect(rows[2]).toMatchObject({ actor_id: 1, subject_id: next, subject_label: 'Renew SSL certificate', target_user_id: null })
-    expect(rows[2].changes.fromTaskId).toBe(23)
-  })
-
-  it('approved by a lead: the lead is the actor and the assignee the target', async () => {
-    await env.DB.prepare("update tasks set required_proof_type = 'file' where id = 23").run()
-    await send('PATCH', '/tasks/23', { repeat: WEEKLY })
-    await send('PATCH', '/tasks/23/status', { status: 'review', proofUrl: 'https://drive.example/ssl.png' }, mira)
-    await send('POST', '/tasks/23/reviews', { approve: true })
-    expect((await logs()).at(-1)).toMatchObject({ action: 'repeat.next_created', actor_id: 2, target_user_id: 1 })
-  })
-
-  it('deleting a series logs it; a refused delete writes nothing', async () => {
-    await send('PATCH', '/tasks/23', { repeat: WEEKLY })
-    await send('PATCH', '/tasks/23/status', { status: 'inProgress' }, mira)
-    expect((await send('DELETE', '/series/23', null)).status).toBe(409)
-    expect((await logs()).map((r) => r.action)).toEqual(['repeat.set', 'task.started'])
-    await send('PATCH', '/tasks/23/status', { status: 'done' }, mira)
-    expect((await send('DELETE', '/series/23', null)).status).toBe(204)
-    expect((await logs()).at(-1)).toMatchObject({ action: 'series.deleted', subject_type: 'series', subject_id: 23, subject_label: 'Renew SSL certificate', division_id: 1 })
   })
 })
 

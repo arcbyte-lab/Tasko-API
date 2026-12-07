@@ -1,10 +1,11 @@
 import { HTTPException } from 'hono/http-exception'
 
 /**
- * A workspace task's repeat rule, stored as JSON in `tasks.repeat`. Santian's
- * model: the rule rides on the task, and finishing it creates the next one,
- * due one step later. `count` is how many occurrences are left, this one
- * included; `until` is the last local day one may fall on.
+ * A recurring rule's date steps (arcbyte decision 0024). Since v2-A22 the rule
+ * lives on a schedule (`recurring_tasks`), not on a task; the schedule routes
+ * (v2-A24) and the cron (v2-A25) build on this. `count` is how many
+ * occurrences are left, this one included; `until` is the last local day one
+ * may fall on.
  */
 export type Repeat = {
   every: number

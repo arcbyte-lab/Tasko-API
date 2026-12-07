@@ -3,7 +3,6 @@ import { HTTPException } from 'hono/http-exception'
 import { JUST_INSERTED, logRow, opensLog } from './activity'
 import type { AppEnv } from './auth'
 import { notify } from './notifications'
-import { nextDue, readRepeat, type Repeat } from './repeat'
 import { assertMember, iso, PERSONAL_TASK_COLUMNS, STATUS, TEAM_TASK_COLUMNS, toTask, type TaskRow } from './tabs'
 
 /** The app sends the Dart enum name; the database holds the snake_case value. */
@@ -77,7 +76,7 @@ function dbDate(value: unknown, field: string) {
   return date.toISOString().slice(0, 19).replace('T', ' ')
 }
 
-type Fields = { name?: string; description?: string | null; priority?: number; dueDate?: string | null; assigneeId?: number | null; repeat?: string | null }
+type Fields = { name?: string; description?: string | null; priority?: number; dueDate?: string | null; assigneeId?: number | null }
 
 /** A proof rule on create (0030): image, file, link, or none. */
 function readProofRule(value: unknown) {
@@ -119,7 +118,6 @@ async function readFields(c: Context<AppEnv>, required: (keyof Fields)[]): Promi
     if (body.assigneeId !== null && !Number.isInteger(body.assigneeId)) throw bad('assigneeId must be a user id or null')
     f.assigneeId = body.assigneeId as number | null
   }
-  if ('repeat' in body) f.repeat = readRepeat(body.repeat)
   return f
 }
 
@@ -144,7 +142,7 @@ export const tabOf = (t: TeamTask) =>
 /** A team task in one of the viewer's tabs: 404 if missing, 403 if outside them. */
 export async function teamTask(c: Context<AppEnv>) {
   const task = await c.env.DB.prepare(
-    'select id, name, description, priority_level, division_id, project_id, parent_id, assignee_id, creator_id, status, required_proof_type, due_date, repeat, cancelled_date from tasks where id = ?',
+    'select id, name, description, priority_level, division_id, project_id, parent_id, assignee_id, creator_id, status, required_proof_type, due_date, cancelled_date from tasks where id = ?',
   )
     .bind(c.req.param('id'))
     .first<
@@ -158,7 +156,6 @@ export async function teamTask(c: Context<AppEnv>) {
         status: string
         required_proof_type: string | null
         due_date: string | null
-        repeat: string | null
         cancelled_date: string | null
       }
     >()
@@ -196,23 +193,23 @@ async function ownPersonalTask(c: Context<AppEnv>) {
  */
 function insertTeamTask(
   db: D1Database,
-  t: TeamTask & { parent_id: number | null; creator_id: number; required_proof_type?: string | null; series_id?: number | null },
+  t: TeamTask & { parent_id: number | null; creator_id: number; required_proof_type?: string | null },
   f: Fields,
   where = '',
 ) {
   return db
     .prepare(
       `insert into tasks (code, division_id, project_id, parent_id, creator_id, assignee_id, name, description, priority_level, due_date,
-         required_proof_type, repeat, series_id, created_at, updated_at)
+         required_proof_type, created_at, updated_at)
        select d.prefix || '-' || printf('%04d', 1 + coalesce(
            (select max(cast(substr(x.code, length(d.prefix) + 2) as integer)) from tasks x where substr(x.code, 1, length(d.prefix) + 1) = d.prefix || '-'), 0)),
-         d.id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, datetime('now'), datetime('now')
+         d.id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now'), datetime('now')
        from divisions d where d.id = ?1${where}
        returning ${TEAM_TASK_COLUMNS}`,
     )
     .bind(
       t.division_id, t.project_id, t.parent_id, t.creator_id, t.assignee_id, f.name, f.description ?? null, f.priority ?? 2, f.dueDate ?? null,
-      t.required_proof_type ?? null, f.repeat ?? null, t.series_id ?? null,
+      t.required_proof_type ?? null,
     )
 }
 
@@ -234,7 +231,6 @@ function setClause(f: Fields, personal: boolean) {
     priority: 'priority_level',
     dueDate: 'due_date',
     assigneeId: 'assignee_id',
-    repeat: 'repeat',
   }
   const keys = Object.keys(f) as (keyof Fields)[]
   return { sql: [...keys.map((k) => `${column[k]} = ?`), "updated_at = datetime('now')"].join(', '), values: keys.map((k) => f[k]) }
@@ -246,82 +242,9 @@ async function goneOrChanged(db: D1Database, table: 'tasks' | 'personal_tasks', 
   return gone ? new HTTPException(404, { message: 'No such task' }) : changedMeanwhile()
 }
 
-/** Only a division's admins and supervisors set up repeats (arcbyte decision 0012); for a workspace task they are its reviewers. */
-export async function assertLead(db: D1Database, divisionId: number, me: number) {
-  if (!(await isReviewer(db, { division_id: divisionId, project_id: null, assignee_id: null }, me))) {
-    throw new HTTPException(403, { message: 'Only a division admin or supervisor can set up a repeat' })
-  }
-}
-
-/** Only a workspace's own top-level tasks repeat (arcbyte decision 0009), and only from a due date. */
-function assertCanRepeat(kind: 'private' | 'division' | 'project', parentId: number | null, due: string | null | undefined) {
-  if (kind !== 'division' || parentId !== null) throw new HTTPException(422, { message: 'Only a workspace task can repeat' })
-  if (due == null) throw new HTTPException(422, { message: 'A repeating task needs a due date' })
-}
-
 type Actor = { id: number; name: string }
 
-type Finished = TeamTask & {
-  name: string
-  description: string | null
-  priority_level: number
-  due_date: string | null
-  required_proof_type: string | null
-  repeat: string | null
-  series_id: number
-}
-
-/**
- * Finishing a repeating task creates the next one, due one step later, and the
- * rule moves onto it (Santian's repeat, decision 0009). One step only, even if
- * finished late: no catch-up. Moving the rule is the guard, so unticking and
- * ticking again never makes a second one. Sub-tasks, comments and proofs stay
- * with the finished task. Returns whether a next one was created.
- */
-async function createNextOccurrence(db: D1Database, id: number, actor: Actor) {
-  const done = await db
-    .prepare(
-      'select division_id, project_id, assignee_id, name, description, priority_level, due_date, required_proof_type, repeat, coalesce(series_id, id) series_id from tasks where id = ?',
-    )
-    .bind(id)
-    .first<Finished>()
-  if (!done?.repeat || !done.due_date) return false
-  const rule = JSON.parse(done.repeat) as Repeat
-  const due = nextDue(done.due_date, rule)
-  if (!due) {
-    // Ran out: the repeat ends, and stays listed until a lead deletes it (decision 0013).
-    await db.prepare('update tasks set repeat_ended = repeat, repeat = null where id = ? and repeat = ?').bind(id, done.repeat).run()
-    return false
-  }
-  const keep = done.assignee_id !== null && (await isAssignable(db, 'division', done.division_id, done.assignee_id))
-  const next = { ...rule, count: rule.count === null ? null : rule.count - 1 }
-  const assignee = keep ? done.assignee_id : null
-  // One transaction: the new task, and its log row, are written only if this call moved the rule off the finished one.
-  const [, inserted] = await db.batch<TaskRow>([
-    db.prepare('update tasks set repeat = null where id = ? and repeat = ?').bind(id, done.repeat),
-    insertTeamTask(
-      db,
-      { ...done, parent_id: null, creator_id: actor.id, assignee_id: assignee },
-      { name: done.name, description: done.description, priority: done.priority_level, dueDate: due, repeat: JSON.stringify(next) },
-      ' and changes() = 1',
-    ),
-    logRow(
-      db,
-      {
-        actor, action: 'repeat.next_created', subject: { type: 'task', id: JUST_INSERTED, label: done.name },
-        divisionId: done.division_id, projectId: null, targetUserId: assignee, changes: { fromTaskId: id, dueDate: iso(due) },
-      },
-      true,
-    ),
-  ])
-  const row = inserted.results[0]
-  if (row?.assignee_id != null) await notify(db, [row.assignee_id], 'task_assigned', { taskId: row.id, taskName: row.name, actorId: actor.id })
-  return !!row
-}
-
 type Stored = Awaited<ReturnType<typeof teamTask>>
-
-const parseRule = (rule: string | null | undefined) => (rule == null ? null : JSON.parse(rule))
 
 /** The plain fields an edit logs, each as its own row: field, action, stored column. */
 const EDITS = [
@@ -355,10 +278,6 @@ async function editLogs(db: D1Database, task: Stored, f: Fields, actor: Actor) {
     if (task.assignee_id !== null) rows.push(row('task.unassigned', { assigneeId: change, assigneeName: await nameOf(task.assignee_id) }, task.assignee_id))
     if (f.assigneeId != null) rows.push(row('task.assigned', { assigneeId: change, assigneeName: await nameOf(f.assigneeId) }, f.assigneeId))
   }
-  if ('repeat' in f && f.repeat !== task.repeat) {
-    const action = task.repeat === null ? 'repeat.set' : f.repeat === null ? 'repeat.stopped' : 'repeat.changed'
-    rows.push(row(action, { repeat: [parseRule(task.repeat), parseRule(f.repeat)] }))
-  }
   return rows
 }
 
@@ -372,8 +291,6 @@ tasks.post('/tabs/:kind{private|division|project}/:id{[0-9]+}/tasks', async (c) 
   if (kind === 'project') await assertProjectOpen(c.env.DB, id)
   const f = await readFields(c, ['name', 'priority'])
   const proofRule = readProofRule((await readBody(c)).proofRule)
-  if (f.repeat != null) assertCanRepeat(kind, null, f.dueDate)
-  if (f.repeat != null) await assertLead(c.env.DB, id, me)
   if (kind === 'private') {
     if (f.assigneeId != null) throw noAssignee()
     if (proofRule) throw bad('A private task takes no proof rule')
@@ -392,15 +309,13 @@ tasks.post('/tabs/:kind{private|division|project}/:id{[0-9]+}/tasks', async (c) 
     c.env.DB,
     {
       actor: c.get('user'), action: 'task.created', subject: { type: 'task', id: JUST_INSERTED, label: f.name! },
-      divisionId: division_id, projectId: project_id, targetUserId: f.assigneeId, changes: { ...f, repeat: parseRule(f.repeat) },
+      divisionId: division_id, projectId: project_id, targetUserId: f.assigneeId, changes: f,
     },
     true,
   )
-  // A repeating task starts its own series; one transaction, so it never exists without one, or without its log row.
-  const [inserted] = await c.env.DB.batch<TaskRow>(
-    f.repeat ? [insert, c.env.DB.prepare('update tasks set series_id = id where id = last_insert_rowid()'), log] : [insert, log],
-  )
-  const row: TaskRow = f.repeat ? { ...inserted.results[0], series_id: inserted.results[0].id } : inserted.results[0]
+  // One transaction, so the task never exists without its log row.
+  const [inserted] = await c.env.DB.batch<TaskRow>([insert, log])
+  const row = inserted.results[0]
   if (row.assignee_id !== null) await notify(c.env.DB, [row.assignee_id], 'task_assigned', { taskId: row.id, taskName: row.name, actorId: me })
   return c.json(toTask(row), 201)
 })
@@ -428,20 +343,11 @@ tasks.patch('/tasks/:id{[0-9]+}', async (c) => {
   }
   const tab = tabOf(task)
   await assertAssignable(c.env.DB, tab.kind, tab.id, f.assigneeId)
-  if (('repeat' in f ? f.repeat : task.repeat) != null) {
-    assertCanRepeat(tab.kind, task.parent_id, 'dueDate' in f ? f.dueDate : task.due_date)
-  }
-  // The app sends the rule with every edit, so only a change needs a lead.
-  if ('repeat' in f && f.repeat !== task.repeat) await assertLead(c.env.DB, task.division_id, me)
   const set = setClause(f, false)
   if (proofRule !== task.required_proof_type) {
     set.sql += ', required_proof_type = ?'
     set.values.push(proofRule)
   }
-  // Turning a rule on starts a series, or continues the one it was stopped in.
-  if (f.repeat != null) set.sql += ', series_id = coalesce(series_id, id), repeat_ended = null'
-  // Stopping ends the repeat; its last rule is kept for the repeating view (decision 0013).
-  else if ('repeat' in f && task.repeat !== null) set.sql += ', repeat_ended = repeat'
   // A reassignment only applies over the assignee read above, so two at once can't both notify.
   const reassign = 'assigneeId' in f
   const update = c.env.DB.prepare(
@@ -474,9 +380,7 @@ tasks.patch('/personal-tasks/:id{[0-9]+}', async (c) => {
   await ownPersonalTask(c)
   const f = await readFields(c, [])
   if (f.assigneeId != null) throw noAssignee()
-  if (f.repeat != null) assertCanRepeat('private', null, f.dueDate)
   delete f.assigneeId
-  delete f.repeat
   const set = setClause(f, true)
   const row = await c.env.DB.prepare(`update personal_tasks set ${set.sql} where id = ? returning ${PERSONAL_TASK_COLUMNS}`)
     .bind(...set.values, c.req.param('id'))
@@ -709,7 +613,6 @@ tasks.patch('/tasks/:id{[0-9]+}/status', async (c) => {
   if (to === 'review') {
     await notify(c.env.DB, await reviewersOf(c.env.DB, task), 'task_review_requested', { taskId: row.id, taskName: row.name, actorId: me })
   }
-  if (to === 'done' && (await createNextOccurrence(c.env.DB, row.id, c.get('user')))) row.repeat = null
   return c.json(toTask(row))
 })
 
@@ -763,7 +666,6 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
   const me = c.get('user').id
   const task = await teamTask(c)
   const tab = tabOf(task)
-  const repeatable = tab.kind === 'division' && task.parent_id === null
   const [tabRow, subtasks, comments, assignee, reviewer, proofs, pending, canViewLog, reviews, reviewers] = await Promise.all([
     c.env.DB.prepare(`select name, ${tab.kind === 'project' ? "status = 'cancelled'" : '0'} read_only from ${tab.kind === 'project' ? 'projects' : 'divisions'} where id = ?`)
       .bind(tab.id)
@@ -778,8 +680,8 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
       .bind(c.req.param('id'))
       .all<{ id: number; name: string; body: string; created_at: string }>(),
     task.assignee_id === null ? null : c.env.DB.prepare('select id, name from users where id = ?').bind(task.assignee_id).first(),
-    // Only the review, extension and repeat flags read it, so skip the query when none can be true.
-    task.status === 'review' || task.assignee_id === me || repeatable ? isReviewer(c.env.DB, task, me) : false,
+    // Only the review and extension flags read it, so skip the query when neither can be true.
+    task.status === 'review' || task.assignee_id === me ? isReviewer(c.env.DB, task, me) : false,
     c.env.DB.prepare(
       `select p.file url, p.kind, p.original_name file_name, p.size, u.id, u.name, p.created_at from proofs p join users u on u.id = p.user_id
        where p.task_id = ? order by p.created_at desc, p.id desc`,
@@ -833,8 +735,6 @@ tasks.get('/tasks/:id{[0-9]+}/detail', async (c) => {
     canArchive: task.creator_id === me,
     // Only open tasks can be overdue (decision 0004).
     canRequestExtension: task.assignee_id === me && !reviewer && (task.status === 'waiting' || task.status === 'in_progress'),
-    // A workspace task's reviewers are its division's leads, who set up repeats (decision 0012).
-    canRepeat: repeatable && reviewer,
     // Leads only (decision 0014): the division's admins and supervisors, or the project's owners and persons-in-charge.
     canViewLog,
   })
@@ -855,7 +755,6 @@ tasks.get('/personal-tasks/:id{[0-9]+}/detail', async (c) => {
     canReview: false,
     canArchive: false,
     canRequestExtension: false,
-    canRepeat: false,
   })
 })
 
@@ -935,7 +834,6 @@ tasks.post('/tasks/:id{[0-9]+}/reviews', async (c) => {
   if (row.assignee_id !== null) {
     await notify(c.env.DB, [row.assignee_id], 'task_reviewed', { taskId: row.id, taskName: row.name, actorId: me, approved: approve })
   }
-  if (approve && (await createNextOccurrence(c.env.DB, row.id, c.get('user')))) row.repeat = null
   return c.json(toTask(row))
 })
 

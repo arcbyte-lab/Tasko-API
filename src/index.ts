@@ -4,7 +4,6 @@ import { tabs } from './tabs'
 import { tasks } from './tasks'
 import { notifications } from './notifications'
 import { projects } from './projects'
-import { repeating } from './repeating'
 import { logs } from './logs'
 import { discussions } from './discussions'
 import { media, mediaFiles } from './media'
@@ -38,7 +37,6 @@ app.route('/tabs', tabs)
 app.route('/', tasks)
 app.route('/notifications', notifications)
 app.route('/projects', projects)
-app.route('/', repeating)
 app.route('/', logs)
 app.route('/', discussions)
 app.route('/', media)
