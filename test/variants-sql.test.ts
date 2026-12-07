@@ -20,7 +20,7 @@ describe('variants.sql', () => {
   it('writes one row per entry, with the fixture’s ids', async () => {
     const tables: [string, string][] = [
       ['users', 'users'], ['divisions', 'divisions'], ['divisionMembers', 'division_members'], ['projects', 'projects'],
-      ['projectMembers', 'project_members'], ['tasks', 'tasks'], ['personalTasks', 'personal_tasks'],
+      ['projectMembers', 'project_members'], ['tasks', 'tasks'], ['personalTasks', 'personal_tasks'], ['recurring', 'recurring_tasks'],
     ]
     for (const [kind, table] of tables) {
       const { results } = await env.DB.prepare(`select id from ${table} order by id`).all<{ id: number }>()
@@ -114,5 +114,30 @@ describe('notification pages (v2-B11)', () => {
     const list = (await (await api(await login('ana@arcbyte.dev'), '/notifications')).json()) as { readAt: string | null }[]
     expect(list.length).toBeGreaterThan(10)
     expect(list.filter((n) => n.readAt === null)).toHaveLength(2)
+  })
+})
+
+describe('recurring schedules (F8)', () => {
+  it('link their occurrences, count them, and set the next run from the latest one', async () => {
+    const { results } = await env.DB.prepare(
+      `select r.id, r.status, r.run_count, r.due_time, r.next_run_at, r.next_run_at > datetime('now') later,
+         (select count(*) from tasks t where t.recurring_task_id = r.id) linked,
+         (select max(t.due_date) from tasks t where t.recurring_task_id = r.id) latest,
+         (select count(*) from tasks t where t.recurring_task_id = r.id and strftime('%H:%M', t.due_date, '+7 hours') != r.due_time) off_time
+       from recurring_tasks r order by r.id`,
+    ).all<any>()
+    expect(results).toHaveLength(f.recurring.length)
+    for (const r of results) {
+      expect(r.run_count, `${r.id}`).toBe(r.linked)
+      expect(r.off_time, `${r.id}: due at its time`).toBe(0)
+      if (r.status !== 'Active') expect(r.next_run_at, `${r.id}`).toBeNull()
+      else if (r.linked) expect(r.next_run_at, `${r.id}`).toBe(r.latest)
+      else expect(r.later, `${r.id}: starts later`).toBe(1)
+    }
+  })
+
+  it('keeps the schedule as {every, weekdays} (0024)', async () => {
+    const s = (await one<{ d: string }>('select schedule_days d from recurring_tasks where id = ?', idOf('recurring', 'rec-sprint-report')))!
+    expect(JSON.parse(s.d)).toEqual({ every: 2, weekdays: [5] })
   })
 })
