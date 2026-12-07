@@ -161,6 +161,8 @@ describe('pause, start and stop', () => {
     expect(paused).toMatchObject({ status: 'paused', nextRunAt: null })
     expect(paused.pausedAt).not.toBeNull()
     expect((await send('POST', `/recurring/${s.id}/pause`)).status).toBe(409)
+    // Paused a while: its task's day has passed.
+    await env.DB.prepare("update tasks set due_date = datetime('now', '-1 days') where recurring_task_id = ?").bind(s.id).run()
     const started = await json(send('POST', `/recurring/${s.id}/start`))
     expect(started).toMatchObject({ status: 'active', runCount: 2, pausedAt: null })
     expect(Date.parse(started.nextRunAt)).toBeGreaterThanOrEqual(Date.now() - 1000)
@@ -168,9 +170,20 @@ describe('pause, start and stop', () => {
     expect((await send('POST', `/recurring/${s.id}/start`)).status).toBe(409)
   })
 
+  it('start keeps a task already ahead as the next one, and makes no second task for its slot', async () => {
+    const s = await create()
+    const [ahead] = await occurrences(s.id)
+    await send('POST', `/recurring/${s.id}/pause`)
+    const started = await json(send('POST', `/recurring/${s.id}/start`))
+    expect(started).toMatchObject({ status: 'active', runCount: 1 })
+    expect(Date.parse(started.nextRunAt)).toBe(Date.parse(ahead.due_date.replace(' ', 'T') + 'Z'))
+    expect(await occurrences(s.id)).toHaveLength(1)
+  })
+
   it('start ends it instead when it has run out', async () => {
     const s = await create({ ...STANDUP, rule: { frequency: 'daily', dueTime: '09:00', endsAfter: 1 } })
     await send('POST', `/recurring/${s.id}/pause`)
+    await env.DB.prepare("update tasks set due_date = datetime('now', '-1 days') where recurring_task_id = ?").bind(s.id).run()
     expect(await json(send('POST', `/recurring/${s.id}/start`))).toMatchObject({ status: 'ended', nextRunAt: null, runCount: 1 })
   })
 
