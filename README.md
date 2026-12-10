@@ -1,3 +1,10 @@
+# tasko-cloudflare (frozen)
+
+**Frozen, kept for reference.** The Tasko v2 API now runs on
+[tasko-go](https://github.com/arcbyte-lab/tasko-go) (Go, Fiber v3, MySQL 8),
+which answers the same routes with the same JSON. Nothing new lands here;
+the v2 code is on the `v.2` branch. See tasko-go's README to run the API.
+
 ```txt
 bun install
 bun run db:migrate   # schema into the local D1
